@@ -179,6 +179,67 @@ check "work data gone" test ! -e "$DATA"
 check "work code dir gone" test ! -e "$HOME/.claude-work"
 refute "profile gone" "$DOPPEL" open work
 
+t "v0.2 extras"
+check "global -y before command" "$DOPPEL" -y create client-a
+check "hyphen names title-cased" test -d "$HOME/Applications/Claude Client A.app"
+check "signature after create" codesign --verify "$HOME/Applications/Claude Client A.app"
+refute "refuses the name 'Claude'" "$DOPPEL" create plain --name "Claude" --yes
+check "share on (fast path)" "$DOPPEL" share client-a on
+check "signature valid after fast share" codesign --verify "$HOME/Applications/Claude Client A.app"
+check "doctor clean after fast share" "$DOPPEL" doctor
+check "share off (fast path)" "$DOPPEL" share client-a off
+check "own code dir recreated" test -d "$HOME/.claude-client-a"
+echo '{"w":1}' > "$DEFAULT_DATA/git-worktrees.json"
+check "create with --copy-sessions-from" "$DOPPEL" create sess --copy-sessions-from default --yes
+check "sessions copied at create" test -f "$HOME/Library/Application Support/Claude-Sess/claude-code-sessions/org1/acct1/local_s1.json"
+refute "no worktrees without the flag" test -f "$HOME/Library/Application Support/Claude-Sess/git-worktrees.json"
+check "copy-sessions --with-worktrees" "$DOPPEL" copy-sessions default sess --with-worktrees
+check "worktrees copied" test -f "$HOME/Library/Application Support/Claude-Sess/git-worktrees.json"
+rm -f "$DEFAULT_DATA/git-worktrees.json"
+DEFAULT_SUM="$(default_sum)"
+
+t "JSON output"
+check "list --json is valid JSON" bash -c "'$DOPPEL' list --json | python3 -m json.tool"
+check "list --json has profiles" bash -c "'$DOPPEL' list --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert {p[\"name\"] for p in d[\"profiles\"]} >= {\"client-a\",\"sess\"}; assert d[\"claude\"][\"version\"]==\"1.1.0\"'"
+check "doctor --json is valid JSON" bash -c "'$DOPPEL' doctor --json | python3 -m json.tool"
+make_fake_claude "1.2.0"
+check "doctor --json reports outdated as fixable" bash -c "'$DOPPEL' doctor --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert \"sess\" in d[\"fixable\"] and d[\"problems\"]>0'"
+check "list --json marks outdated" bash -c "'$DOPPEL' list --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert all(p[\"outdated\"] for p in d[\"profiles\"])'"
+check "rebuild --all after update" "$DOPPEL" rebuild --all --yes
+SRC_SUM="$(find "$DOPPEL_SOURCE_APP" -type f -exec md5 -q {} + | md5 -q)"
+
+t "adopting a hand-made copy"
+OLD="$HOME/Applications/Claude Legacy.app"
+cp -R "$DOPPEL_SOURCE_APP" "$OLD"
+plutil -replace CFBundleIdentifier -string "com.anthropic.claudefordesktop.legacy" "$OLD/Contents/Info.plist"
+plutil -replace CFBundleExecutable -string "claude-work-launch" "$OLD/Contents/Info.plist"
+# shellcheck disable=SC2016  # the launcher must expand these itself
+printf '#!/bin/bash\nunset CLAUDE_CONFIG_DIR\nexec "$(dirname "$0")/Claude" --user-data-dir="%s" "$@"\n' "$HOME/Library/Application Support/Legacy Data" > "$OLD/Contents/MacOS/claude-work-launch"
+mkdir -p "$HOME/Library/Application Support/Legacy Data"; echo keep > "$HOME/Library/Application Support/Legacy Data/Cookies"
+check "doctor --json finds data dir of unmanaged copy" bash -c "'$DOPPEL' doctor --json | python3 -c 'import json,sys; d=json.load(sys.stdin); u=[x for x in d[\"unmanaged\"] if x[\"bundle_id\"].endswith(\".legacy\")][0]; assert u[\"data_dir\"].endswith(\"Legacy Data\"), u; assert u[\"share_code\"]'"
+check "adopt it" "$DOPPEL" create legacy --name "Claude Legacy" --bundle-id com.anthropic.claudefordesktop.legacy --data-dir "$HOME/Library/Application Support/Legacy Data" --share-code-dir --yes
+check "adopted login kept" grep -q keep "$HOME/Library/Application Support/Legacy Data/Cookies"
+check "adopted copy uses doppel launcher" test "$(plist "$OLD/Contents/Info.plist" CFBundleExecutable)" = "doppel-launch"
+check "adopted copy keeps bundle id" test "$(plist "$OLD/Contents/Info.plist" CFBundleIdentifier)" = "com.anthropic.claudefordesktop.legacy"
+
+t "profile files are parsed, never run"
+cat > "$HOME/.config/doppel/profiles/evil.conf" <<EOF
+NAME=evil
+DISPLAY=\$(touch $HOME/pwned)
+APP=$HOME/Applications/Evil.app
+DATA_DIR=$HOME/evil
+CODE_DIR=$HOME/.claude-evil
+SHARE_CODE=0
+BUNDLE_ID=x.evil
+touch $HOME/pwned
+EOF
+"$DOPPEL" list >/dev/null 2>&1
+check "no code executed from profile file" test ! -e "$HOME/pwned"
+rm -f "$HOME/.config/doppel/profiles/evil.conf"
+
+t "cleanup v0.2 profiles"
+for p in client-a sess legacy; do check "remove $p" "$DOPPEL" remove "$p" --purge --yes; done
+
 t "normal Claude untouched"
 check "source app unchanged" test "$(find "$DOPPEL_SOURCE_APP" -type f -exec md5 -q {} + | md5 -q)" = "$SRC_SUM"
 check "default data + ~/.claude unchanged" test "$(default_sum)" = "$DEFAULT_SUM"

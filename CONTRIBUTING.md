@@ -25,6 +25,23 @@ To try a change against your real Claude without touching your real profiles, us
 HOME=$(mktemp -d) DOPPEL_NO_LSREGISTER=1 ./doppel create test --yes
 ```
 
+## The desktop app
+
+`app/` is a SwiftUI app (macOS 13+) built with Swift Package Manager. It never changes files itself: every action runs the bundled `doppel` script, and it reads `doppel list --json` and `doppel doctor --json`. New features therefore go into the script first, with tests, and the app calls them.
+
+```bash
+make app                                   # universal build into app/build/
+DOPPEL_NATIVE_ONLY=1 bash app/build.sh     # faster, this Mac's architecture only
+```
+
+To try the app without touching your real profiles, give it a scratch HOME:
+
+```bash
+open -n --env HOME="$(mktemp -d)" --env DOPPEL_NO_LSREGISTER=1 app/build/Doppel.app
+```
+
+`app/Sources/Doppel/DebugSnapshot.swift` can render the app's windows to PNG (for screenshots and visual checks) when `DOPPEL_SNAPSHOT_DIR` is set.
+
 ## Reporting bugs
 
 Please include:

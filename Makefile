@@ -1,13 +1,14 @@
 PREFIX ?= /usr/local
 BINDIR := $(PREFIX)/bin
 
-.PHONY: help install uninstall lint test check
+.PHONY: help install uninstall lint test check app
 
 help:
 	@echo "make install   install doppel to $(BINDIR) (override with PREFIX=...)"
 	@echo "make uninstall remove it"
 	@echo "make lint      run shellcheck"
 	@echo "make test      run the integration tests (macOS)"
+	@echo "make app       build Doppel.app into app/build/ (needs Xcode)"
 
 install:
 	install -d "$(BINDIR)"
@@ -24,3 +25,6 @@ test:
 	bash tests/run.sh
 
 check: lint test
+
+app:
+	bash app/build.sh

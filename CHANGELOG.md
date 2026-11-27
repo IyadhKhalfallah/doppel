@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+### Added
+- **Doppel.app**, a native macOS app for everything the CLI does: create, update, share, copy sessions, back up, remove, health checks, an update banner when Claude updates, a menu bar menu, and one-click adoption of copies made by hand. It runs the bundled `doppel` script for every change.
+- `list --json` and `doctor --json` for the app and for scripts.
+- `doctor` finds copies doppel doesn't manage and prints the exact command to adopt them, including their data folder and sharing setting.
+- `create --copy-sessions-from <default|profile>`.
+- `copy-sessions --with-worktrees` also copies `git-worktrees.json` when the target has none.
+- `-y` / `--yes` works before the command.
+
+### Changed
+- Profile files are parsed line by line instead of being sourced, so a damaged or edited file can't run code. (Profiles made by 0.1.0 need to be created again.)
+- Default app names title-case hyphenated profile names (`client-a` → "Claude Client A"), and "Claude" itself is refused as a name.
+- `share on|off` only rewrites the launcher and re-signs, instead of rebuilding the whole copy.
+- One more Anthropic-only entitlement (`com.apple.developer.icloud-services`) is dropped when re-signing.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added
@@ -19,5 +35,6 @@ All notable changes to this project are documented here. The format follows
 - Guards that refuse to write to `/Applications/Claude.app`, `~/Library/Application Support/Claude` or `~/.claude`.
 - Integration test suite using a fake Claude.app in a throwaway HOME, and CI on macOS.
 
-[Unreleased]: https://github.com/IyadhKhalfallah/doppel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/IyadhKhalfallah/doppel/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/IyadhKhalfallah/doppel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/IyadhKhalfallah/doppel/releases/tag/v0.1.0

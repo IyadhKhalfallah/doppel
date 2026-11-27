@@ -1,18 +1,17 @@
 # doppel
 
-**Run several Claude Desktop accounts side by side on macOS.** For example, a personal account and a work account, each in its own window, both open at the same time.
+**Run several Claude Desktop accounts side by side on macOS.** Work and personal, or one per client: each in its own app, all open at the same time.
 
 [![CI](https://github.com/IyadhKhalfallah/doppel/actions/workflows/ci.yml/badge.svg)](https://github.com/IyadhKhalfallah/doppel/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-lightgrey)
 
-```bash
-doppel create work          # makes "Claude Work" next to your normal Claude
-doppel open work            # sign in with your other account
-```
+doppel comes as a **desktop app** (Doppel.app) and a **command-line tool** (`doppel`). Both do the same things: the app runs the same tested script under the hood.
+
+![Doppel showing three profiles next to the normal Claude](docs/screenshot-profile.png)
 
 > [!IMPORTANT]
-> doppel is an **unofficial** community tool. It is not made, endorsed or supported by Anthropic. A Claude update can break it at any time. See [Using it responsibly](#using-it-responsibly).
+> doppel is an **unofficial** community tool. It is not made, endorsed or supported by Anthropic. It works by making a locally re-signed copy of the Claude app, which Anthropic doesn't support, so a Claude update can break it at any time. See [Using it responsibly](#using-it-responsibly).
 
 ---
 
@@ -34,7 +33,36 @@ doppel fixes the root cause. Each profile is a **separate copy of Claude.app wit
 
 A tiny launcher inside each copy always passes the profile's folders, so the copy stays isolated however you open it: Dock, Spotlight or Finder.
 
-## Install
+## The desktop app
+
+Doppel.app lets you:
+
+- **Create profiles.** Name the app, choose whether to share your Claude Code setup, and optionally copy your Code sessions over.
+- **Keep them updated.** When Claude updates itself, a banner offers **Update All**. Logins are kept.
+- **See their health.** Each profile shows live checks: launcher, bundle name, signature, version, `claude://` links.
+- **Toggle sharing** of `~/.claude` with a switch.
+- **Copy Code sessions** between profiles, with worktree info if needed.
+- **Adopt copies you made by hand** or with an older script. Doppel finds them and takes them over with one click, keeping their login.
+- **Back up, quit, open or remove** profiles, and open any of them from the menu bar.
+
+![New Profile sheet](docs/screenshot-new-profile.png)
+
+### Install the app
+
+1. Download **Doppel-x.y.z.zip** from the [latest release](https://github.com/IyadhKhalfallah/doppel/releases/latest), unzip it, and move **Doppel.app** to your Applications folder.
+2. The first time you open it, macOS will say it can't verify the developer. Doppel isn't notarized by Apple yet. Either:
+   - open **System Settings › Privacy & Security**, scroll down and click **Open Anyway**, or
+   - run `xattr -dr com.apple.quarantine /Applications/Doppel.app` once.
+
+Or build it yourself (needs Xcode):
+
+```bash
+git clone https://github.com/IyadhKhalfallah/doppel.git
+cd doppel
+make app                 # builds app/build/Doppel.app
+```
+
+## The command-line tool
 
 Requirements: macOS with Claude Desktop installed in `/Applications`. Nothing else: doppel is a single bash script that runs on the bash that ships with macOS.
 
@@ -46,62 +74,77 @@ make install            # installs to /usr/local/bin (use PREFIX=~/.local for no
 
 Or just run `./doppel` from the clone. It's one file, so please [read it](doppel) before you run it.
 
-## Quick start
-
 ```bash
 doppel create work
+doppel open work
 ```
 
-Then open **Claude Work** from Spotlight (or run `doppel open work`) and sign in:
+## First sign-in
 
-1. Choose **Continue with email** and **type the code** into the new window. Don't click the link in the email, because that opens your normal Claude.
-2. If macOS asks whether *Claude Work* can access **"Claude Safe Storage"**, click **Allow**. This lets the copy use its own encrypted storage. It doesn't touch your normal Claude's data.
+In the new window:
 
-That's it. Both apps can now stay open side by side.
+1. Choose **Continue with email** and **type the code** from the email. Don't click the link in the email, and don't use "Continue with Google": both finish through a `claude://` link that goes to your normal Claude.
+2. If macOS asks about **"Claude Safe Storage"**, enter your Mac password and click **Always Allow**. This lets the copy read its encrypted storage. It doesn't change your normal Claude's data.
+3. If Claude asks you to **"Sign in again to verify your device"**, do it the same way (email code). The copy counts as a new device.
+
+Your normal Claude keeps running the whole time.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `doppel create <name> [options]` | Make a new profile. Options: `--name "Claude Work"`, `--data-dir <path>`, `--code-dir <path>`, `--share-code-dir`, `--bundle-id <id>` |
-| `doppel list` | Show profiles, their folders and whether they're running |
+| `doppel create <name> [options]` | Make a new profile. Options: `--name "Claude Work"`, `--share-code-dir`, `--copy-sessions-from default\|<profile>`, `--data-dir <path>`, `--code-dir <path>`, `--bundle-id <id>` |
+| `doppel list [--json]` | Show profiles, their folders, whether they're running and whether they need an update |
 | `doppel open <name>` | Open a profile (`default` opens your normal Claude) |
 | `doppel code <name> [args]` | Run the Claude Code CLI with that profile's config folder |
-| `doppel share <name> on\|off` | Share `~/.claude` (CLAUDE.md, skills, settings) with your normal Claude, or stop sharing |
+| `doppel share <name> on\|off` | Share `~/.claude` with your normal Claude, or stop sharing |
 | `doppel rebuild <name>… \| --all` | Refresh copies after Claude updates. Logins and data are kept |
-| `doppel copy-sessions <from> <to>` | Copy the Code tab's session list, e.g. `default work`. Backs up the target first and never overwrites |
+| `doppel copy-sessions <from> <to> [--with-worktrees]` | Copy the Code tab's session list, e.g. `default work`. Backs up the target first and never overwrites |
 | `doppel backup [<name>\|default]` | Back up a data folder to `~/doppel-backups` (skips the large Cowork VM image) |
-| `doppel doctor [--fix]` | Check every copy for known problems. `--fix` rebuilds broken ones |
+| `doppel doctor [--fix] [--json]` | Check every copy for known problems and find copies doppel doesn't manage. `--fix` rebuilds broken ones |
 | `doppel remove <name> [--purge]` | Delete a copy. `--purge` also deletes its local folders |
 
-Add `-y` / `--yes` to skip confirmations.
+Add `-y` / `--yes` to skip confirmations. `--json` output is what the desktop app reads, and you can use it in your own scripts too.
 
-### After Claude updates
+## Shared or separate Claude Code folder
 
-Copies don't update themselves. When your normal Claude updates, run:
+Each profile always has its **own app data folder** (login, settings, app state). That one can't be shared, because two running apps writing to the same folder would share one login and could corrupt files.
+
+The **Claude Code folder** is your choice:
+
+- **Separate** (default): the profile uses `~/.claude-<name>`. Its `CLAUDE.md` files, skills, settings and Code history stay apart from your other accounts, which suits a work/personal split.
+- **Shared** (`--share-code-dir`, `doppel share <name> on`, or the switch in the app): the profile uses your normal `~/.claude`, so it sees the same history, skills and memory. Don't continue the *same* session in two apps at once, because both would write to the same history file. Different sessions at the same time are fine.
+
+Your project folders are always shared: any profile can open any folder on your Mac.
+
+## Moving your existing sessions over
+
+- **Chats, Projects and cloud sessions** live on your account, so they show up as soon as you sign in.
+- **Code sessions run in Terminal** live in `~/.claude`. With sharing on, Claude offers to import them.
+- **Code sessions started from the desktop app** are listed inside the app's data folder. Copy them with `doppel copy-sessions default work` (quit the profile first) or the **Copy Sessions** button. Your normal Claude's folder is only read, the target's previous list is backed up first, and only sessions for the account signed in there will show.
+- **Sessions with a git branch icon that won't open** after copying: copy again with `--with-worktrees` (or tick the option in the app).
+- **Remote Control sessions** are tied to the install that started them. Open them from there, or start a new session on the same folder.
+
+## After Claude updates
+
+Copies don't update themselves. When your normal Claude updates, click **Update All** in the app, or run:
 
 ```bash
 doppel rebuild --all
 ```
 
-The rebuild happens in a temporary folder. The old copy is replaced only if every step succeeds, and logins and data are kept. `doppel doctor` tells you when a copy is out of date.
+The rebuild happens in a temporary folder. The old copy is replaced only if every step succeeds, and logins and data are kept. macOS may ask about "Claude Safe Storage" once more afterwards.
 
-### Sharing your Claude Code setup
+## Already made a copy by hand?
 
-By default each profile gets its own Claude Code folder (`~/.claude-<name>`), which keeps a work/personal split clean. If you want both apps to use the same `CLAUDE.md`, skills and settings:
-
-```bash
-doppel share work on        # or: doppel create work --share-code-dir
-```
-
-### Already made a copy by hand?
-
-`doppel doctor` finds copies it doesn't manage. To adopt one and keep its login, quit it and point doppel at its data folder:
+The app lists it under **Found on this Mac** and can adopt it with one click. `doppel doctor` also prints the exact command, for example:
 
 ```bash
-doppel create work --name "Claude Work" \
-  --data-dir "$HOME/Library/Application Support/Claude-Work"
+doppel create work --name "Claude Work" --bundle-id com.anthropic.claudefordesktop.work \
+  --data-dir "$HOME/Library/Application Support/Claude-Work" --share-code-dir
 ```
+
+Adopting keeps the copy's bundle ID and data folder, so it stays signed in.
 
 ## What doppel touches
 
@@ -109,9 +152,9 @@ doppel create work --name "Claude Work" \
 
 - `/Applications/Claude.app`
 - `~/Library/Application Support/Claude`
-- `~/.claude`. It's only used when you choose `--share-code-dir`, and then the copy's Claude Code reads and writes it just as your normal Claude does.
+- `~/.claude`. It's only used when you turn sharing on, and then *Claude* reads and writes it just as your normal Claude does.
 
-doppel refuses to proceed if you point any option at those paths, and the test suite checks that they're byte-for-byte unchanged.
+doppel refuses to proceed if you point any option at those paths, at your home folder, or at other folders that are far too broad. The test suite checks that your normal Claude's files stay byte-for-byte unchanged. doppel doesn't read or write Keychain items itself, and it doesn't contact the network.
 
 **It creates:**
 
@@ -119,30 +162,31 @@ doppel refuses to proceed if you point any option at those paths, and the test s
 - `~/Library/Application Support/Claude-<Name>`, the copy's data
 - `~/.claude-<name>`, the copy's Claude Code config (unless shared)
 - `~/.config/doppel/profiles/<name>.conf`, the profile settings
-- `~/doppel-backups/`, only when you run `doppel backup`
-
-To undo everything: `doppel remove <name> --purge` for each profile, then delete `~/.config/doppel`. Your chats, Projects and memory live on your Claude account, not on your Mac, so none of this deletes them.
+- `~/doppel-backups/`, only when you back up
 
 ## How it works
 
 1. **Clone.** `cp -Rc` makes an APFS copy-on-write clone of Claude.app, which is instant and uses almost no extra disk.
-2. **Re-identify.** It sets a new `CFBundleIdentifier` and display name and removes the `claude://` URL scheme. `CFBundleName` stays as it is, because Electron finds its helper apps by that name and the copy crashes at launch if it changes.
+2. **Re-identify.** It sets a new `CFBundleIdentifier` and display name and removes the `claude://` URL scheme. `CFBundleName` stays as it is, because Electron finds its helper apps by that name and the copy crashes with *Unable to find helper app* if it changes.
 3. **Launcher.** It adds `Contents/MacOS/doppel-launch` and makes it the bundle's executable. The launcher sets `CLAUDE_CONFIG_DIR` (or unsets it when sharing) and runs the real binary with `--user-data-dir=<profile folder>`.
-4. **Re-sign.** Editing the bundle breaks Anthropic's signature, so doppel signs the copy ad hoc. It keeps the original entitlements (JIT, camera, microphone, virtualization…) and drops the few that only Anthropic's team ID may carry, because the kernel would kill the copy otherwise.
+4. **Re-sign.** Editing the bundle breaks Anthropic's signature, so doppel signs the copy ad hoc. It keeps the original entitlements (JIT, camera, microphone, virtualization…) and drops the few that only Anthropic's team ID may carry, because macOS kills the copy at launch otherwise.
 5. **Register.** It registers the copy with LaunchServices so it shows up in Spotlight with its own Dock icon.
+
+The desktop app is a small native SwiftUI app. It bundles the `doppel` script and runs it for every change, so the app and the CLI can't drift apart.
 
 ## Known limitations
 
-- **macOS only.** Tested end to end on Apple silicon with macOS 15; CI also runs the test suite on Intel. Real-world reports from Intel Macs and older macOS versions are welcome.
-- **Sign-in:** use the emailed code. Google/Apple sign-in and email links come back through `claude://`, which goes to your normal Claude.
-- **Keychain prompt:** expect one "Claude Safe Storage" prompt per copy, and possibly another after a rebuild.
-- **No auto-update** in copies. Run `doppel rebuild --all` after Claude updates.
-- **Some features may not work** in a copy if they depend on Anthropic's own signature (for example, anything tied to their team ID). Use your normal Claude for those.
-- **Code sessions are per account.** `copy-sessions` copies the session list, but a conversation tied to one account may not open in the other.
+- **Updates can break it.** Claude's internals (folder layout, signing, session format) are undocumented and change. Run `doppel doctor` and open an issue.
+- **Cowork** may not work in profiles: it relies on a virtual machine and entitlements that may not survive local re-signing. Use your normal Claude for Cowork if it fails.
+- **Sign-in with Google or Apple, and passkeys,** may not work in profiles. Use the email code.
+- **Connectors** need to be connected again in each profile.
+- **The menu bar says "Claude"** for every profile, because `CFBundleName` can't change. Finder, Spotlight, the Dock tooltip and Doppel show the profile name.
+- **Doppel.app isn't notarized** yet, so macOS asks you to approve it once (see [Install the app](#install-the-app)).
+- **Tested** end to end on Apple silicon with macOS 15. CI also runs the tests on Intel. Reports from Intel Macs and older macOS versions are welcome.
 
 ## Troubleshooting
 
-Start with:
+Start with **Check Health** in the app, or:
 
 ```bash
 doppel doctor
@@ -150,13 +194,23 @@ doppel doctor
 
 | Symptom | Fix |
 |---|---|
-| Copy bounces in the Dock and quits | `doppel doctor --fix`. Usually the copy is out of date or its bundle name changed |
-| Normal Claude got signed out or switched account | You clicked an email link or used Google sign-in. Sign the normal app back in, then sign the copy in with the typed code |
+| A profile bounces in the Dock and quits | **Update Now** / `doppel doctor --fix`. Usually it's out of date or its bundle name changed. To see the error, run its launcher in Terminal: `"$HOME/Applications/Claude Work.app/Contents/MacOS/doppel-launch"` |
+| Normal Claude got signed out or switched accounts | A sign-in finished through a `claude://` link. Sign the normal app back in, and use the typed email code in profiles |
+| A profile opened on the wrong account | Quit it, run `doppel doctor` and rebuild it. If that doesn't help, remove it with `--purge` and create it again |
 | "Claude Work is damaged / can't be opened" | `doppel rebuild work` |
-| Copy is on an old version | `doppel rebuild --all` |
-| Copy shows your personal Claude Code settings | You're sharing `~/.claude`. Run `doppel share work off` |
+| A profile shows your personal Claude Code settings | Sharing is on. Turn it off with the switch or `doppel share work off` |
 
 Still stuck? [Open an issue](https://github.com/IyadhKhalfallah/doppel/issues/new/choose) and include the output of `doppel doctor`.
+
+## Uninstall
+
+```bash
+doppel remove <name> --purge        # for each profile (or Remove… in the app)
+rm -rf ~/.config/doppel
+make uninstall                      # the CLI, if you installed it
+```
+
+Then drag Doppel.app to the Trash. Your chats live on your accounts and aren't affected.
 
 ## Using it responsibly
 
@@ -169,7 +223,8 @@ Still stuck? [Open an issue](https://github.com/IyadhKhalfallah/doppel/issues/ne
 
 ```bash
 make lint      # shellcheck
-make test      # integration tests: a fake Claude.app in a throwaway HOME
+make test      # CLI integration tests: a fake Claude.app in a throwaway HOME
+make app       # build Doppel.app (universal) into app/build/
 ```
 
 The tests never touch your real Claude, its data or LaunchServices. See [CONTRIBUTING.md](CONTRIBUTING.md).
