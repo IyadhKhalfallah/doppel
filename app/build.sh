@@ -35,4 +35,7 @@ codesign --force --deep --sign - "$OUT"
 codesign --verify "$OUT"
 
 ditto -c -k --keepParent "$OUT" "build/Doppel-$VERSION.zip"
-echo "==> Built $OUT and build/Doppel-$VERSION.zip"
+if [[ "${DOPPEL_NO_DMG:-0}" != "1" ]]; then
+  bash scripts/make-dmg.sh "$OUT" "build/Doppel-$VERSION.dmg"
+fi
+echo "==> Built $OUT, build/Doppel-$VERSION.zip$([[ "${DOPPEL_NO_DMG:-0}" == "1" ]] || printf ' and build/Doppel-%s.dmg' "$VERSION")"

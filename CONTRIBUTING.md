@@ -30,8 +30,8 @@ HOME=$(mktemp -d) DOPPEL_NO_LSREGISTER=1 ./doppel create test --yes
 `app/` is a SwiftUI app (macOS 13+) built with Swift Package Manager. It never changes files itself: every action runs the bundled `doppel` script, and it reads `doppel list --json` and `doppel doctor --json`. New features therefore go into the script first, with tests, and the app calls them.
 
 ```bash
-make app                                   # universal build into app/build/
-DOPPEL_NATIVE_ONLY=1 bash app/build.sh     # faster, this Mac's architecture only
+make app                                   # universal build, .zip and .dmg into app/build/
+DOPPEL_NATIVE_ONLY=1 DOPPEL_NO_DMG=1 bash app/build.sh   # faster: this Mac's architecture, no DMG
 ```
 
 To try the app without touching your real profiles, give it a scratch HOME:

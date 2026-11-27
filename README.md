@@ -49,8 +49,9 @@ Doppel.app lets you:
 
 ### Install the app
 
-1. Download **Doppel-x.y.z.zip** from the [latest release](https://github.com/IyadhKhalfallah/doppel/releases/latest), unzip it, and move **Doppel.app** to your Applications folder.
-2. The first time you open it, macOS will say it can't verify the developer. Doppel isn't notarized by Apple yet. Either:
+1. Download **Doppel-x.y.z.dmg** from the [latest release](https://github.com/IyadhKhalfallah/doppel/releases/latest).
+2. Open it and drag **Doppel** onto **Applications**. (A `.zip` of the app is there too if you prefer.)
+3. The first time you open it, macOS will say it can't verify the developer. Doppel isn't notarized by Apple yet. Either:
    - open **System Settings › Privacy & Security**, scroll down and click **Open Anyway**, or
    - run `xattr -dr com.apple.quarantine /Applications/Doppel.app` once.
 
@@ -59,7 +60,7 @@ Or build it yourself (needs Xcode):
 ```bash
 git clone https://github.com/IyadhKhalfallah/doppel.git
 cd doppel
-make app                 # builds app/build/Doppel.app
+make app                 # builds app/build/Doppel.app, a .zip and a .dmg
 ```
 
 ## The command-line tool
@@ -224,7 +225,7 @@ Then drag Doppel.app to the Trash. Your chats live on your accounts and aren't a
 ```bash
 make lint      # shellcheck
 make test      # CLI integration tests: a fake Claude.app in a throwaway HOME
-make app       # build Doppel.app (universal) into app/build/
+make app       # build Doppel.app (universal), .zip and .dmg into app/build/
 ```
 
 The tests never touch your real Claude, its data or LaunchServices. See [CONTRIBUTING.md](CONTRIBUTING.md).

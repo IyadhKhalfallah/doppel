@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A drag-to-install **DMG** for Doppel.app, with a styled window and volume icon. Releases now get the DMG and the zip attached automatically by CI.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
