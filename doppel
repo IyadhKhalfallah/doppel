@@ -1,0 +1,744 @@
+#!/bin/bash
+# doppel: run several Claude Desktop accounts side by side on macOS.
+#
+# Each profile is a local copy of Claude.app with its own bundle ID, its own
+# data folder and (optionally) its own Claude Code config folder. The original
+# /Applications/Claude.app and its data folder are only ever READ.
+#
+# Unofficial. Not affiliated with or endorsed by Anthropic.
+# https://github.com/IyadhKhalfallah/doppel  (MIT License)
+#
+# Written for the bash 3.2 that ships with macOS: no associative arrays,
+# no mapfile, no ${var,,}.
+
+set -euo pipefail
+
+DOPPEL_VERSION="0.1.0"
+
+# ---------------------------------------------------------------------------
+# Paths (overridable for tests)
+# ---------------------------------------------------------------------------
+SRC_APP="${DOPPEL_SOURCE_APP:-/Applications/Claude.app}"
+APPS_DIR="${DOPPEL_APPS_DIR:-$HOME/Applications}"
+CONFIG_HOME="${DOPPEL_CONFIG_HOME:-$HOME/.config/doppel}"
+PROFILES_DIR="$CONFIG_HOME/profiles"
+BACKUP_ROOT="${DOPPEL_BACKUP_DIR:-$HOME/doppel-backups}"
+
+DEFAULT_DATA_DIR="$HOME/Library/Application Support/Claude"
+DEFAULT_CODE_DIR="$HOME/.claude"
+SESSIONS_SUBDIR="claude-code-sessions"
+BASE_BUNDLE_ID="com.anthropic.claudefordesktop"
+LAUNCHER_NAME="doppel-launch"
+
+PB=/usr/libexec/PlistBuddy
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+ASSUME_YES="${DOPPEL_ASSUME_YES:-0}"
+
+# Entitlements that only Anthropic's own signature may carry. An ad-hoc
+# signed copy that keeps them is killed by the kernel at launch.
+RESTRICTED_ENTITLEMENTS="com.apple.application-identifier com.apple.developer.team-identifier keychain-access-groups com.apple.developer.associated-domains com.apple.developer.applesignin aps-environment com.apple.developer.icloud-container-identifiers com.apple.developer.ubiquity-kvstore-identifier"
+
+# ---------------------------------------------------------------------------
+# Output helpers
+# ---------------------------------------------------------------------------
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+  C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'; C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YLW=$'\033[33m'; C_OFF=$'\033[0m'
+else
+  C_BOLD=""; C_DIM=""; C_RED=""; C_GRN=""; C_YLW=""; C_OFF=""
+fi
+
+say()  { printf '%s==>%s %s\n' "$C_BOLD" "$C_OFF" "$*"; }
+info() { printf '    %s\n' "$*"; }
+warn() { printf '%swarning:%s %s\n' "$C_YLW" "$C_OFF" "$*" >&2; }
+die()  { printf '%serror:%s %s\n' "$C_RED" "$C_OFF" "$*" >&2; exit 1; }
+ok()   { printf '  %s✓%s %s\n' "$C_GRN" "$C_OFF" "$*"; }
+bad()  { printf '  %s✗%s %s\n' "$C_RED" "$C_OFF" "$*"; }
+meh()  { printf '  %s!%s %s\n' "$C_YLW" "$C_OFF" "$*"; }
+
+confirm() {
+  # confirm "question"  -> returns 0 on yes
+  [[ "$ASSUME_YES" == "1" ]] && return 0
+  local ans
+  if ! read -r -p "$1 [y/N] " ans; then return 1; fi
+  [[ "$ans" =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+# ---------------------------------------------------------------------------
+# Small utilities
+# ---------------------------------------------------------------------------
+require_macos() {
+  [[ "$(uname -s)" == "Darwin" ]] || die "doppel only works on macOS."
+}
+
+require_source_app() {
+  [[ -d "$SRC_APP" ]] || die "Claude not found at $SRC_APP. Install Claude Desktop first (or set DOPPEL_SOURCE_APP)."
+  [[ -f "$SRC_APP/Contents/Info.plist" ]] || die "$SRC_APP does not look like an app bundle."
+}
+
+plist_get() { "$PB" -c "Print :$2" "$1" 2>/dev/null || true; }
+
+capitalize() {
+  local s="$1"
+  printf '%s%s' "$(printf '%s' "${s:0:1}" | tr '[:lower:]' '[:upper:]')" "${s:1}"
+}
+
+# Absolute path with trailing slashes removed. Does not require existence.
+normpath() {
+  local p="$1"
+  [[ "$p" == /* ]] || p="$PWD/$p"
+  while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
+  printf '%s' "$p"
+}
+
+# Refuse any path that belongs to the user's normal Claude, or is otherwise
+# far too broad to write to or delete.
+assert_safe_target() {
+  local p; p="$(normpath "$1")"
+  local what="$2"
+  local src; src="$(normpath "$SRC_APP")"
+  local forbidden
+  for forbidden in "/" "$HOME" "$HOME/Library" "$HOME/Library/Application Support" "$HOME/Applications" \
+                   "/Applications" "$(normpath "$DEFAULT_DATA_DIR")" "$(normpath "$DEFAULT_CODE_DIR")" "$src"; do
+    [[ "$p" == "$forbidden" ]] && die "Refusing to use $p as $what: it belongs to your normal Claude or is too broad."
+  done
+  case "$p" in
+    "$src"/*|"$(normpath "$DEFAULT_DATA_DIR")"/*|"$(normpath "$DEFAULT_CODE_DIR")"/*)
+      die "Refusing to use $p as $what: it is inside your normal Claude's folders." ;;
+  esac
+  [[ -n "$p" ]] || die "Empty path for $what."
+}
+
+safe_rm_rf() {
+  local p="$1" what="$2"
+  [[ -e "$p" || -L "$p" ]] || return 0
+  assert_safe_target "$p" "$what"
+  rm -rf -- "$p"
+}
+
+# Is any process running from inside this app bundle?
+is_running() {
+  local app="$1" out
+  out="$(ps -axo command= 2>/dev/null || true)"
+  [[ "$out" == *"$app/Contents/MacOS/"* ]]
+}
+
+require_quit() {
+  local app="$1" label="$2"
+  if is_running "$app"; then
+    die "$label is running. Quit it with Cmd+Q (closing the window is not enough), then try again."
+  fi
+}
+
+lsregister() {
+  [[ "${DOPPEL_NO_LSREGISTER:-0}" == "1" ]] && return 0
+  [[ -x "$LSREG" ]] || return 0
+  "$LSREG" "$@" >/dev/null 2>&1 || true
+}
+
+valid_profile_name() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] && [[ "$1" != "default" ]]
+}
+
+timestamp() { date +%Y%m%d-%H%M%S; }
+
+# ---------------------------------------------------------------------------
+# Profile storage: one shell-sourceable file per profile
+# ---------------------------------------------------------------------------
+profile_file() { printf '%s/%s.conf' "$PROFILES_DIR" "$1"; }
+
+profile_exists() { [[ -f "$(profile_file "$1")" ]]; }
+
+# Loads P_NAME P_DISPLAY P_APP P_DATA_DIR P_CODE_DIR P_SHARE_CODE P_BUNDLE_ID
+load_profile() {
+  local f; f="$(profile_file "$1")"
+  [[ -f "$f" ]] || die "No profile named '$1'. Run 'doppel list' to see your profiles."
+  P_NAME="" P_DISPLAY="" P_APP="" P_DATA_DIR="" P_CODE_DIR="" P_SHARE_CODE=0 P_BUNDLE_ID=""
+  # shellcheck source=/dev/null
+  . "$f"
+  [[ "$P_NAME" == "$1" ]] || die "Profile file $f is damaged (name mismatch)."
+}
+
+save_profile() {
+  mkdir -p "$PROFILES_DIR"
+  local f; f="$(profile_file "$P_NAME")"
+  {
+    printf '# doppel profile. Edit with doppel commands, not by hand.\n'
+    printf 'P_NAME=%q\n' "$P_NAME"
+    printf 'P_DISPLAY=%q\n' "$P_DISPLAY"
+    printf 'P_APP=%q\n' "$P_APP"
+    printf 'P_DATA_DIR=%q\n' "$P_DATA_DIR"
+    printf 'P_CODE_DIR=%q\n' "$P_CODE_DIR"
+    printf 'P_SHARE_CODE=%q\n' "$P_SHARE_CODE"
+    printf 'P_BUNDLE_ID=%q\n' "$P_BUNDLE_ID"
+  } > "$f.tmp"
+  mv "$f.tmp" "$f"
+}
+
+profile_names() {
+  [[ -d "$PROFILES_DIR" ]] || return 0
+  local f
+  for f in "$PROFILES_DIR"/*.conf; do
+    [[ -f "$f" ]] || continue
+    basename "$f" .conf
+  done
+}
+
+# Resolve "default" or a profile name to a data dir + app path.
+# Sets R_LABEL R_APP R_DATA_DIR
+resolve_target() {
+  if [[ "$1" == "default" ]]; then
+    R_LABEL="your normal Claude"; R_APP="$SRC_APP"; R_DATA_DIR="$DEFAULT_DATA_DIR"
+  else
+    load_profile "$1"
+    R_LABEL="$P_DISPLAY"; R_APP="$P_APP"; R_DATA_DIR="$P_DATA_DIR"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Building a copy
+# ---------------------------------------------------------------------------
+write_launcher() {
+  # write_launcher <app> <real-exe>
+  local app="$1" exe="$2" f="$1/Contents/MacOS/$LAUNCHER_NAME"
+  {
+    printf '#!/bin/bash\n'
+    printf '# Generated by doppel %s for profile "%s". Do not edit: run "doppel rebuild %s".\n' \
+      "$DOPPEL_VERSION" "$P_NAME" "$P_NAME"
+    if [[ "$P_SHARE_CODE" == "1" ]]; then
+      printf 'unset CLAUDE_CONFIG_DIR\n'
+    else
+      printf 'export CLAUDE_CONFIG_DIR=%q\n' "$P_CODE_DIR"
+    fi
+    # shellcheck disable=SC2016  # $0/$@ must expand in the launcher, not here
+    printf 'exec "$(dirname "$0")/%s" --user-data-dir=%q "$@"\n' "$exe" "$P_DATA_DIR"
+  } > "$f"
+  chmod 755 "$f"
+}
+
+sign_app() {
+  # sign_app <app> <real-exe>
+  local app="$1" exe="$2" ents
+  xattr -cr "$app" 2>/dev/null || true
+  ents="$(mktemp "${TMPDIR:-/tmp}/doppel-ents.XXXXXX")"
+  codesign -d --entitlements :- "$SRC_APP/Contents/MacOS/$exe" > "$ents" 2>/dev/null || true
+  local k
+  for k in $RESTRICTED_ENTITLEMENTS; do
+    "$PB" -c "Delete :$k" "$ents" >/dev/null 2>&1 || true
+  done
+  codesign --force --deep --sign - "$app" >/dev/null 2>&1 || { rm -f "$ents"; return 1; }
+  if [[ -s "$ents" ]] && "$PB" -c 'Print' "$ents" >/dev/null 2>&1; then
+    codesign --force --sign - --entitlements "$ents" "$app/Contents/MacOS/$exe" >/dev/null 2>&1 || { rm -f "$ents"; return 1; }
+  fi
+  rm -f "$ents"
+  codesign --force --sign - "$app" >/dev/null 2>&1 || return 1
+  codesign --verify "$app" >/dev/null 2>&1
+}
+
+# Build the profile currently loaded in P_* into P_APP. Builds next to the
+# target and only swaps it in once every step has succeeded.
+build_app() {
+  require_source_app
+  assert_safe_target "$P_APP" "the app location"
+  assert_safe_target "$P_DATA_DIR" "the data folder"
+  [[ "$P_SHARE_CODE" == "1" ]] || assert_safe_target "$P_CODE_DIR" "the Claude Code folder"
+
+  local src_plist="$SRC_APP/Contents/Info.plist"
+  local exe; exe="$(plist_get "$src_plist" CFBundleExecutable)"
+  [[ -n "$exe" && -f "$SRC_APP/Contents/MacOS/$exe" ]] || die "Unexpected layout in $SRC_APP; stopping before touching anything."
+  [[ "$exe" != "$LAUNCHER_NAME" ]] || die "$SRC_APP is itself a doppel copy. Point DOPPEL_SOURCE_APP at the real Claude."
+
+  local parent; parent="$(dirname "$P_APP")"
+  mkdir -p "$parent"
+  local tmp="$parent/.doppel-build-$P_NAME.app"
+  local old="$parent/.doppel-old-$P_NAME.app"
+  safe_rm_rf "$tmp" "a temporary build folder"
+  safe_rm_rf "$old" "a temporary build folder"
+
+  say "Copying $(basename "$SRC_APP")"
+  if ! cp -Rc "$SRC_APP" "$tmp" 2>/dev/null; then   # APFS clone: instant, almost no disk
+    safe_rm_rf "$tmp" "a temporary build folder"
+    cp -R "$SRC_APP" "$tmp" || { safe_rm_rf "$tmp" "a temporary build folder"; die "Copy failed."; }
+  fi
+
+  local plist="$tmp/Contents/Info.plist"
+  say "Giving the copy its own identity ($P_BUNDLE_ID)"
+  plutil -replace CFBundleIdentifier -string "$P_BUNDLE_ID" "$plist"
+  # Keep CFBundleName as is: Electron finds "<CFBundleName> Helper.app" by it,
+  # and changing it makes the copy crash at launch.
+  plutil -replace CFBundleDisplayName -string "$P_DISPLAY" "$plist"
+  # claude:// links stay with your normal Claude.
+  plutil -remove CFBundleURLTypes "$plist" >/dev/null 2>&1 || true
+  plutil -replace DoppelProfile -string "$P_NAME" "$plist"
+  plutil -replace DoppelVersion -string "$DOPPEL_VERSION" "$plist"
+
+  say "Adding the launcher"
+  write_launcher "$tmp" "$exe"
+  plutil -replace CFBundleExecutable -string "$LAUNCHER_NAME" "$plist"
+
+  say "Re-signing the copy locally"
+  if ! sign_app "$tmp" "$exe"; then
+    safe_rm_rf "$tmp" "a temporary build folder"
+    die "Signing failed. Nothing was replaced."
+  fi
+
+  if [[ -d "$P_APP" ]]; then
+    mv "$P_APP" "$old"
+    if ! mv "$tmp" "$P_APP"; then
+      mv "$old" "$P_APP"
+      die "Could not move the new copy into place. The old one was restored."
+    fi
+    lsregister -u "$old"
+    safe_rm_rf "$old" "a temporary build folder"
+  else
+    mv "$tmp" "$P_APP"
+  fi
+  lsregister -f "$P_APP"
+
+  mkdir -p "$P_DATA_DIR"
+  if [[ "$P_SHARE_CODE" != "1" ]]; then
+    mkdir -p "$P_CODE_DIR"
+    chmod 700 "$P_CODE_DIR"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+cmd_create() {
+  local name="" display="" data_dir="" code_dir="" share=0 bundle_id=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name) display="${2:?--name needs a value}"; shift 2 ;;
+      --data-dir) data_dir="${2:?--data-dir needs a value}"; shift 2 ;;
+      --code-dir) code_dir="${2:?--code-dir needs a value}"; shift 2 ;;
+      --share-code-dir) share=1; shift ;;
+      --bundle-id) bundle_id="${2:?--bundle-id needs a value}"; shift 2 ;;
+      -y|--yes) ASSUME_YES=1; shift ;;
+      -*) die "Unknown option for create: $1" ;;
+      *) [[ -z "$name" ]] || die "create takes one profile name."; name="$1"; shift ;;
+    esac
+  done
+  [[ -n "$name" ]] || die "Usage: doppel create <name> [--name \"Claude Work\"] [--share-code-dir]"
+  valid_profile_name "$name" || die "Profile names use lowercase letters, digits and dashes (max 31), and can't be 'default'."
+  profile_exists "$name" && die "Profile '$name' already exists. Use 'doppel rebuild $name' to refresh it."
+  [[ "$share" == "1" && -n "$code_dir" ]] && die "--code-dir and --share-code-dir can't be used together."
+
+  local cap; cap="$(capitalize "$name")"
+  local new_display="${display:-Claude $cap}"
+  [[ "$new_display" != */* ]] || die "--name can't contain '/'."
+  local new_app="$APPS_DIR/$new_display.app"
+  local new_data; new_data="$(normpath "${data_dir:-$HOME/Library/Application Support/Claude-$cap}")"
+  local new_code="$DEFAULT_CODE_DIR"
+  [[ "$share" == "1" ]] || new_code="$(normpath "${code_dir:-$HOME/.claude-$name}")"
+  local new_id="${bundle_id:-$BASE_BUNDLE_ID.$name}"
+  [[ "$new_id" =~ ^[A-Za-z0-9.-]+$ ]] || die "Invalid bundle ID: $new_id"
+  [[ "$new_id" != "$BASE_BUNDLE_ID" ]] || die "The bundle ID must differ from your normal Claude's."
+
+  require_macos
+  require_source_app
+  assert_safe_target "$new_app" "the app location"
+  assert_safe_target "$new_data" "the data folder"
+  [[ "$share" == "1" ]] || assert_safe_target "$new_code" "the Claude Code folder"
+
+  local n
+  for n in $(profile_names); do
+    load_profile "$n"
+    [[ "$P_DATA_DIR" != "$new_data" ]] || die "Profile '$n' already uses $new_data."
+    [[ "$P_APP" != "$new_app" ]] || die "Profile '$n' already uses $new_app."
+    [[ "$P_BUNDLE_ID" != "$new_id" ]] || die "Profile '$n' already uses bundle ID $new_id."
+    [[ "$share" == "1" || "$P_SHARE_CODE" == "1" || "$P_CODE_DIR" != "$new_code" ]] || die "Profile '$n' already uses $new_code."
+  done
+
+  P_NAME="$name" P_DISPLAY="$new_display" P_APP="$new_app" P_DATA_DIR="$new_data"
+  P_CODE_DIR="$new_code" P_SHARE_CODE="$share" P_BUNDLE_ID="$new_id"
+
+  printf '\n%sNew profile "%s"%s\n' "$C_BOLD" "$P_NAME" "$C_OFF"
+  info "App:          $P_APP"
+  info "Data folder:  $P_DATA_DIR$([[ -d "$P_DATA_DIR" ]] && printf ' (exists: login and data are reused)')"
+  if [[ "$P_SHARE_CODE" == "1" ]]; then
+    info "Claude Code:  shares ~/.claude with your normal Claude"
+  else
+    info "Claude Code:  $P_CODE_DIR"
+  fi
+  info "Bundle ID:    $P_BUNDLE_ID"
+  echo
+
+  if [[ -e "$P_APP" ]]; then
+    require_quit "$P_APP" "$P_DISPLAY"
+    confirm "$P_APP already exists. Replace it?" || die "Stopped. Nothing was changed."
+  fi
+
+  build_app
+  save_profile
+
+  echo
+  say "Done. \"$P_DISPLAY\" is ready."
+  cat <<EOF
+    Open it:   doppel open $P_NAME   (or Spotlight: "$P_DISPLAY")
+
+    First sign-in:
+      - Choose "Continue with email" and TYPE the code into the new window.
+        Don't click the link in the email: it would open your normal Claude.
+      - If macOS asks about "Claude Safe Storage", click Allow.
+
+    After Claude updates itself, run:  doppel rebuild --all
+EOF
+}
+
+cmd_rebuild() {
+  local targets="" all=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --all) all=1; shift ;;
+      -y|--yes) ASSUME_YES=1; shift ;;
+      -*) die "Unknown option for rebuild: $1" ;;
+      *) targets="$targets $1"; shift ;;
+    esac
+  done
+  if [[ "$all" == "1" ]]; then targets="$(profile_names | tr '\n' ' ')"; fi
+  [[ -n "${targets// /}" ]] || die "Usage: doppel rebuild <name>... | --all"
+  require_macos
+  require_source_app
+
+  local n
+  for n in $targets; do
+    load_profile "$n"
+    require_quit "$P_APP" "$P_DISPLAY"
+  done
+  for n in $targets; do
+    load_profile "$n"
+    printf '\n%sRebuilding "%s"%s\n' "$C_BOLD" "$P_NAME" "$C_OFF"
+    build_app
+    save_profile
+    ok "$P_DISPLAY rebuilt from Claude $(plist_get "$SRC_APP/Contents/Info.plist" CFBundleShortVersionString). Login and data kept."
+  done
+}
+
+cmd_share() {
+  local name="${1:-}" state="${2:-}"
+  [[ -n "$name" && ( "$state" == "on" || "$state" == "off" ) ]] || die "Usage: doppel share <name> on|off"
+  load_profile "$name"
+  require_macos
+  require_quit "$P_APP" "$P_DISPLAY"
+  if [[ "$state" == "on" ]]; then
+    [[ "$P_SHARE_CODE" == "1" ]] && { ok "$P_DISPLAY already shares ~/.claude."; return 0; }
+    P_SHARE_CODE=1; P_CODE_DIR="$DEFAULT_CODE_DIR"
+  else
+    [[ "$P_SHARE_CODE" == "1" ]] || { ok "$P_DISPLAY already has its own Claude Code folder ($P_CODE_DIR)."; return 0; }
+    P_SHARE_CODE=0; P_CODE_DIR="$HOME/.claude-$P_NAME"
+  fi
+  build_app
+  save_profile
+  if [[ "$state" == "on" ]]; then
+    ok "$P_DISPLAY now shares ~/.claude (CLAUDE.md, skills, settings) with your normal Claude."
+  else
+    ok "$P_DISPLAY now uses its own Claude Code folder: $P_CODE_DIR"
+  fi
+}
+
+cmd_copy_sessions() {
+  local from="${1:-}" to="${2:-}"
+  [[ -n "$from" && -n "$to" ]] || die "Usage: doppel copy-sessions <from> <to>   (use 'default' for your normal Claude)"
+  [[ "$to" != "default" ]] || die "doppel never writes to your normal Claude. Pick a profile as the target."
+  [[ "$from" != "$to" ]] || die "Source and target are the same."
+
+  resolve_target "$from"; local src_label="$R_LABEL" src_dir="$R_DATA_DIR/$SESSIONS_SUBDIR"
+  resolve_target "$to";   local dst_label="$R_LABEL" dst_app="$R_APP" dst_dir="$R_DATA_DIR/$SESSIONS_SUBDIR"
+
+  [[ -d "$src_dir" ]] || die "$src_label has no Code sessions to copy ($src_dir not found)."
+  assert_safe_target "$dst_dir" "the sessions folder"
+  require_quit "$dst_app" "$dst_label"
+
+  if [[ -d "$dst_dir" ]]; then
+    local bk; bk="$dst_dir.bak-$(timestamp)"
+    say "Backing up $dst_label's session list to $bk"
+    cp -Rc "$dst_dir" "$bk" 2>/dev/null || cp -R "$dst_dir" "$bk"
+  fi
+  mkdir -p "$dst_dir"
+  say "Copying Code sessions from $src_label to $dst_label"
+  local count
+  count="$(rsync -a --ignore-existing --out-format='%n' "$src_dir/" "$dst_dir/" | grep -cv '/$' || true)"
+  ok "Copied $count new file(s). Existing sessions in $dst_label were left as they were."
+  info "Only the session list is copied. Conversations tied to one account may not open in another."
+}
+
+cmd_list() {
+  local names; names="$(profile_names)"
+  local src_ver; src_ver="$(plist_get "$SRC_APP/Contents/Info.plist" CFBundleShortVersionString)"
+  printf '%sdefault%s  %s  %s\n' "$C_BOLD" "$C_OFF" "$SRC_APP" "${src_ver:+(v$src_ver)}"
+  [[ -n "$names" ]] || { info "No profiles yet. Create one with: doppel create work"; return 0; }
+  local n state ver
+  for n in $names; do
+    load_profile "$n"
+    if [[ ! -d "$P_APP" ]]; then state="${C_RED}missing${C_OFF}"
+    elif is_running "$P_APP"; then state="${C_GRN}running${C_OFF}"
+    else state="${C_DIM}stopped${C_OFF}"; fi
+    ver="$(plist_get "$P_APP/Contents/Info.plist" CFBundleShortVersionString)"
+    printf '%s%s%s  "%s"  %s  %s\n' "$C_BOLD" "$n" "$C_OFF" "$P_DISPLAY" "$state" "${ver:+v$ver}"
+    info "data: $P_DATA_DIR"
+    if [[ "$P_SHARE_CODE" == "1" ]]; then info "code: ~/.claude (shared)"; else info "code: $P_CODE_DIR"; fi
+  done
+}
+
+cmd_open() {
+  local name="${1:-}"
+  [[ -n "$name" ]] || die "Usage: doppel open <name>"
+  require_macos
+  if [[ "$name" == "default" ]]; then open "$SRC_APP"; return; fi
+  load_profile "$name"
+  [[ -d "$P_APP" ]] || die "$P_APP is missing. Run: doppel rebuild $name"
+  open "$P_APP"
+}
+
+cmd_code() {
+  local name="${1:-}"
+  [[ -n "$name" ]] || die "Usage: doppel code <name> [claude args...]"
+  shift
+  command -v claude >/dev/null 2>&1 || die "The 'claude' CLI isn't on your PATH."
+  if [[ "$name" == "default" ]]; then exec claude "$@"; fi
+  load_profile "$name"
+  if [[ "$P_SHARE_CODE" == "1" ]]; then
+    exec env -u CLAUDE_CONFIG_DIR claude "$@"
+  fi
+  exec env CLAUDE_CONFIG_DIR="$P_CODE_DIR" claude "$@"
+}
+
+cmd_remove() {
+  local name="" purge=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --purge) purge=1; shift ;;
+      -y|--yes) ASSUME_YES=1; shift ;;
+      -*) die "Unknown option for remove: $1" ;;
+      *) name="$1"; shift ;;
+    esac
+  done
+  [[ -n "$name" ]] || die "Usage: doppel remove <name> [--purge]"
+  load_profile "$name"
+  require_quit "$P_APP" "$P_DISPLAY"
+
+  confirm "Remove $P_APP?" || die "Stopped. Nothing was changed."
+  if [[ -d "$P_APP" ]]; then
+    lsregister -u "$P_APP"
+    safe_rm_rf "$P_APP" "the app"
+    ok "Removed $P_APP"
+  fi
+  if [[ "$purge" == "1" ]]; then
+    if confirm "Also delete $P_DATA_DIR$([[ "$P_SHARE_CODE" == "1" ]] || printf ' and %s' "$P_CODE_DIR")? Chats stay on the account; local settings are lost."; then
+      safe_rm_rf "$P_DATA_DIR" "the data folder"
+      ok "Removed $P_DATA_DIR"
+      if [[ "$P_SHARE_CODE" != "1" ]]; then
+        safe_rm_rf "$P_CODE_DIR" "the Claude Code folder"
+        ok "Removed $P_CODE_DIR"
+      fi
+    fi
+  else
+    info "Kept $P_DATA_DIR (use --purge to delete it)."
+  fi
+  rm -f "$(profile_file "$name")"
+  ok "Profile '$name' removed. Your normal Claude was not touched."
+}
+
+cmd_backup() {
+  local name="${1:-default}"
+  resolve_target "$name"
+  [[ -d "$R_DATA_DIR" ]] || die "$R_DATA_DIR does not exist."
+  require_quit "$R_APP" "$R_LABEL"
+  local dest; dest="$BACKUP_ROOT/$name-$(timestamp)"
+  mkdir -p "$BACKUP_ROOT"
+  say "Backing up $R_LABEL to $dest (skipping the large Cowork VM image)"
+  rsync -a --exclude 'vm_bundles' "$R_DATA_DIR/" "$dest/"
+  ok "Backup saved to $dest"
+  info "To restore: quit the app, then copy the folder back over $R_DATA_DIR"
+}
+
+# doctor helpers --------------------------------------------------------------
+DOC_PROBLEMS=0
+DOC_FIXABLE=""
+
+doctor_profile() {
+  local n="$1" problems_before="$DOC_PROBLEMS" needs_rebuild=0
+  load_profile "$n"
+  printf '\n%s%s%s ("%s")\n' "$C_BOLD" "$n" "$C_OFF" "$P_DISPLAY"
+
+  if [[ ! -d "$P_APP" ]]; then
+    bad "App is missing: $P_APP"; DOC_PROBLEMS=$((DOC_PROBLEMS+1)); DOC_FIXABLE="$DOC_FIXABLE $n"; return
+  fi
+  local plist="$P_APP/Contents/Info.plist"
+  local src_plist="$SRC_APP/Contents/Info.plist"
+
+  local exe; exe="$(plist_get "$plist" CFBundleExecutable)"
+  local launcher="$P_APP/Contents/MacOS/$LAUNCHER_NAME"
+  if [[ "$exe" == "$LAUNCHER_NAME" && -x "$launcher" ]]; then
+    ok "Launcher in place"
+    if ! grep -qF -- "--user-data-dir=$(printf '%q' "$P_DATA_DIR")" "$launcher"; then
+      bad "Launcher points at a different data folder than the profile"; needs_rebuild=1
+    fi
+    if [[ "$P_SHARE_CODE" == "1" ]]; then
+      grep -q '^unset CLAUDE_CONFIG_DIR' "$launcher" || { bad "Launcher doesn't share ~/.claude as configured"; needs_rebuild=1; }
+    else
+      grep -qF -- "CLAUDE_CONFIG_DIR=$(printf '%q' "$P_CODE_DIR")" "$launcher" || { bad "Launcher uses a different Claude Code folder than the profile"; needs_rebuild=1; }
+    fi
+  else
+    bad "Launcher missing: the copy would use your normal Claude's folders"; needs_rebuild=1
+  fi
+
+  local src_name name; src_name="$(plist_get "$src_plist" CFBundleName)"; name="$(plist_get "$plist" CFBundleName)"
+  if [[ "$name" == "$src_name" && -d "$P_APP/Contents/Frameworks/$name Helper.app" ]]; then
+    ok "Helper apps match the bundle name"
+  else
+    bad "CFBundleName is '$name' but helpers are named for '$src_name': the copy will crash at launch"; needs_rebuild=1
+  fi
+
+  local id; id="$(plist_get "$plist" CFBundleIdentifier)"
+  if [[ "$id" == "$(plist_get "$src_plist" CFBundleIdentifier)" ]]; then
+    bad "Bundle ID is the same as your normal Claude's: the two will fight"; needs_rebuild=1
+  else
+    ok "Own bundle ID ($id)"
+  fi
+
+  if "$PB" -c "Print :CFBundleURLTypes" "$plist" >/dev/null 2>&1; then
+    bad "Copy registers claude:// links: sign-in links may land in the wrong app"; needs_rebuild=1
+  else
+    ok "claude:// links stay with your normal Claude"
+  fi
+
+  local v sv; v="$(plist_get "$plist" CFBundleShortVersionString)"; sv="$(plist_get "$src_plist" CFBundleShortVersionString)"
+  if [[ "$v" == "$sv" ]]; then
+    ok "Up to date with Claude $sv"
+  else
+    meh "Copy is Claude $v, your normal Claude is $sv"; needs_rebuild=1
+  fi
+
+  if codesign --verify "$P_APP" >/dev/null 2>&1; then
+    ok "Signature valid"
+  else
+    bad "Signature invalid: macOS will refuse to open it"; needs_rebuild=1
+  fi
+
+  if [[ "$(normpath "$P_DATA_DIR")" == "$(normpath "$DEFAULT_DATA_DIR")" ]]; then
+    bad "Profile data folder is your normal Claude's folder"; DOC_PROBLEMS=$((DOC_PROBLEMS+1))
+  elif [[ -d "$P_DATA_DIR" ]]; then
+    ok "Data folder: $P_DATA_DIR"
+  else
+    meh "Data folder doesn't exist yet (created on first launch)"
+  fi
+
+  if [[ "$needs_rebuild" == "1" ]]; then
+    DOC_PROBLEMS=$((DOC_PROBLEMS+1)); DOC_FIXABLE="$DOC_FIXABLE $n"
+  fi
+  [[ "$DOC_PROBLEMS" == "$problems_before" ]] && ok "All good"
+  return 0
+}
+
+cmd_doctor() {
+  local fix=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --fix) fix=1; shift ;;
+      -y|--yes) ASSUME_YES=1; shift ;;
+      *) die "Unknown option for doctor: $1" ;;
+    esac
+  done
+  require_macos
+  printf '%sdoppel %s%s\n' "$C_BOLD" "$DOPPEL_VERSION" "$C_OFF"
+  if [[ -d "$SRC_APP" ]]; then
+    ok "Claude found at $SRC_APP (v$(plist_get "$SRC_APP/Contents/Info.plist" CFBundleShortVersionString))"
+  else
+    bad "Claude not found at $SRC_APP"; DOC_PROBLEMS=$((DOC_PROBLEMS+1))
+  fi
+
+  local managed_apps="" n
+  for n in $(profile_names); do
+    doctor_profile "$n"
+    managed_apps="$managed_apps|$P_APP|"
+  done
+
+  # Copies made by hand or by older scripts.
+  local app id
+  for app in "$APPS_DIR"/*.app; do
+    [[ -d "$app" ]] || continue
+    [[ "$managed_apps" == *"|$app|"* ]] && continue
+    id="$(plist_get "$app/Contents/Info.plist" CFBundleIdentifier)"
+    if [[ "$id" == "$BASE_BUNDLE_ID."* ]]; then
+      printf '\n'
+      meh "Found a copy doppel doesn't manage: $app ($id)"
+      info "To manage it, quit it and run: doppel create <name> --name \"$(basename "$app" .app)\" --data-dir <its data folder>"
+    fi
+  done
+
+  echo
+  if [[ "$DOC_PROBLEMS" == "0" ]]; then
+    ok "No problems found."
+    return 0
+  fi
+  if [[ "$fix" == "1" && -n "${DOC_FIXABLE// /}" ]]; then
+    say "Fixing by rebuilding:$DOC_FIXABLE (logins and data are kept)"
+    # shellcheck disable=SC2086
+    cmd_rebuild $DOC_FIXABLE
+    return 0
+  fi
+  printf '%s%d problem(s) found.%s' "$C_RED" "$DOC_PROBLEMS" "$C_OFF"
+  [[ -n "${DOC_FIXABLE// /}" ]] && printf ' Run %sdoppel doctor --fix%s to rebuild the affected copies (logins are kept).' "$C_BOLD" "$C_OFF"
+  echo
+  return 1
+}
+
+usage() {
+  cat <<EOF
+doppel $DOPPEL_VERSION: run several Claude Desktop accounts side by side on macOS.
+Unofficial; not affiliated with Anthropic.
+
+Usage: doppel <command> [options]
+
+Profiles
+  create <name> [options]       Make a new copy, e.g. "Claude Work"
+      --name "<App Name>"         App name (default: "Claude <Name>")
+      --data-dir <path>           Data folder (reuse one to keep a login)
+      --code-dir <path>           Claude Code folder (default: ~/.claude-<name>)
+      --share-code-dir            Share ~/.claude with your normal Claude
+      --bundle-id <id>            Bundle ID (default: $BASE_BUNDLE_ID.<name>)
+  list                          Show profiles and their state
+  open <name>                   Open a profile (or "default")
+  code <name> [args]            Run the Claude Code CLI with that profile's config
+  share <name> on|off           Share ~/.claude with your normal Claude, or stop
+  rebuild <name>... | --all     Refresh copies after Claude updates (keeps logins)
+  remove <name> [--purge]       Delete a copy (--purge also deletes its folders)
+
+Data
+  copy-sessions <from> <to>     Copy the Code tab's session list ("default" = normal Claude)
+  backup [<name>|default]       Back up a data folder to ~/doppel-backups
+
+Health
+  doctor [--fix]                Check every copy; --fix rebuilds broken ones
+
+  -y, --yes                     Don't ask for confirmation
+  version, help
+
+doppel never writes to /Applications/Claude.app, ~/Library/Application Support/Claude
+or ~/.claude (except reading ~/.claude when you choose to share it).
+EOF
+}
+
+main() {
+  local cmd="${1:-help}"
+  [[ $# -gt 0 ]] && shift
+  case "$cmd" in
+    create)                 cmd_create "$@" ;;
+    rebuild)                cmd_rebuild "$@" ;;
+    share)                  cmd_share "$@" ;;
+    copy-sessions)          cmd_copy_sessions "$@" ;;
+    list|ls)                cmd_list "$@" ;;
+    open)                   cmd_open "$@" ;;
+    code)                   cmd_code "$@" ;;
+    remove|rm)              cmd_remove "$@" ;;
+    backup)                 cmd_backup "$@" ;;
+    doctor)                 cmd_doctor "$@" ;;
+    version|--version|-v)   echo "doppel $DOPPEL_VERSION" ;;
+    help|--help|-h)         usage ;;
+    *) printf 'Unknown command: %s\n\n' "$cmd" >&2; usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"
