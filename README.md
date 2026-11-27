@@ -133,7 +133,7 @@ To undo everything: `doppel remove <name> --purge` for each profile, then delete
 
 ## Known limitations
 
-- **macOS only.** Tested on Apple silicon with macOS 15. Intel Macs and older macOS versions should work but are untested; reports are welcome.
+- **macOS only.** Tested end to end on Apple silicon with macOS 15; CI also runs the test suite on Intel. Real-world reports from Intel Macs and older macOS versions are welcome.
 - **Sign-in:** use the emailed code. Google/Apple sign-in and email links come back through `claude://`, which goes to your normal Claude.
 - **Keychain prompt:** expect one "Claude Safe Storage" prompt per copy, and possibly another after a rebuild.
 - **No auto-update** in copies. Run `doppel rebuild --all` after Claude updates.
