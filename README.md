@@ -4,6 +4,12 @@
   <sub>macOS 13+ · Apple silicon and Intel · <a href="https://github.com/IyadhKhalfallah/doppel/releases/latest">release notes</a></sub>
 </p>
 
+<p align="center"><b>Fastest:</b> install with one command in Terminal (no macOS security prompt):</p>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/IyadhKhalfallah/doppel/main/install.sh | bash
+```
+
 # doppel
 
 **Run several Claude Desktop accounts side by side on macOS.** Work and personal, or one per client: each in its own app, all open at the same time.
@@ -58,11 +64,29 @@ Doppel.app lets you:
 
 ### Install the app
 
+**Option A: one command (recommended).** Paste this into Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/IyadhKhalfallah/doppel/main/install.sh | bash
+```
+
+It downloads the latest release, checks that it's a signed Doppel.app, copies it to Applications and opens it. Because Terminal downloads don't get macOS's quarantine mark, there's no security prompt. [Read the script](install.sh) first if you like; it's short. Run it again any time to reinstall.
+
+**Option B: the DMG.**
+
 1. **[Download the latest version](https://github.com/IyadhKhalfallah/doppel/releases/latest/download/Doppel.dmg)** (Doppel.dmg).
 2. Open it and drag **Doppel** onto **Applications**, or just double-click Doppel: it offers to move itself to Applications, relaunches from there and ejects the disk.
-3. The first time you open it, macOS will say it can't verify the developer. Doppel isn't notarized by Apple yet. Either:
-   - open **System Settings › Privacy & Security**, scroll down and click **Open Anyway**, or
-   - run `xattr -dr com.apple.quarantine /Applications/Doppel.app` once.
+3. The first time you open it, macOS blocks it (see below). This happens once.
+
+#### "Doppel Not Opened": Apple could not verify…
+
+Doppel is safe and open source, but it isn't notarized by Apple yet (that needs a paid Apple Developer account), so macOS blocks browser downloads of it on first launch. To open it:
+
+1. Click **Done** (not Move to Trash).
+2. Open **System Settings › Privacy & Security**, scroll down to *"Doppel" was blocked…* and click **Open Anyway**.
+3. Enter your Mac password and click **Open**.
+
+On recent macOS versions, right-click › Open no longer works for this; it has to go through System Settings. Prefer Terminal? `xattr -dr com.apple.quarantine /Applications/Doppel.app` does the same.
 
 **Updates:** Doppel checks for new versions once a day and installs them with one click (**Doppel › Check for Updates…**). Versions before 0.3.0 can't update themselves, so install 0.3.0 once by hand.
 
@@ -195,7 +219,7 @@ The desktop app is a small native SwiftUI app. It bundles the `doppel` script an
 - **Sign-in with Google or Apple, and passkeys,** may not work in profiles. Use the email code.
 - **Connectors** need to be connected again in each profile.
 - **The menu bar says "Claude"** for every profile, because `CFBundleName` can't change. Finder, Spotlight, the Dock tooltip and Doppel show the profile name, and each profile's icon carries its badge.
-- **Doppel.app isn't notarized** yet, so macOS asks you to approve it once (see [Install the app](#install-the-app)).
+- **Doppel.app isn't notarized** yet, so a browser download needs **Open Anyway** once; the [one-command installer](#install-the-app) avoids that.
 - **Tested** end to end on Apple silicon with macOS 15. CI also runs the tests on Intel. Reports from Intel Macs and older macOS versions are welcome.
 
 ## Troubleshooting
@@ -211,6 +235,7 @@ doppel doctor
 | A profile bounces in the Dock and quits | **Update Now** / `doppel doctor --fix`. Usually it's out of date or its bundle name changed. To see the error, run its launcher in Terminal: `"$HOME/Applications/Claude Work.app/Contents/MacOS/doppel-launch"` |
 | Normal Claude got signed out or switched accounts | A sign-in finished through a `claude://` link. Sign the normal app back in, and use the typed email code in profiles |
 | A profile opened on the wrong account | Quit it, run `doppel doctor` and rebuild it. If that doesn't help, remove it with `--purge` and create it again |
+| "Doppel Not Opened: Apple could not verify…" | See [the steps above](#doppel-not-opened-apple-could-not-verify), or install with the one-command installer |
 | "Claude Work is damaged / can't be opened" | `doppel rebuild work` |
 | A profile shows your personal Claude Code settings | Sharing is on. Turn it off with the switch or `doppel share work off` |
 

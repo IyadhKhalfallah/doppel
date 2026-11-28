@@ -34,7 +34,7 @@ enum DebugSnapshot {
                 w.makeKeyAndOrderFront(nil)
             default: break
             }
-            if let action = env["DOPPEL_SNAPSHOT_ACTION"] {
+            if let action = env["DOPPEL_SNAPSHOT_ACTION"], !action.isEmpty {
                 store.perform("Debug: \(action)", action.split(separator: " ").map(String.init),
                               successNote: "Action finished.")
                 while store.isBusy { try? await Task.sleep(nanoseconds: 250_000_000) }

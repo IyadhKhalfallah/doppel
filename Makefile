@@ -19,7 +19,7 @@ uninstall:
 	rm -f "$(BINDIR)/doppel"
 
 lint:
-	shellcheck -s bash doppel tests/run.sh
+	shellcheck -s bash doppel tests/run.sh install.sh
 
 test:
 	bash tests/run.sh

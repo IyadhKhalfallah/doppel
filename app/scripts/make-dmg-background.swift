@@ -40,8 +40,8 @@ ctx.move(to: CGPoint(x: 810, y: y)); ctx.addLine(to: CGPoint(x: 762, y: y + 30))
 ctx.closePath(); ctx.fillPath()
 
 // Footer
-text("Run several Claude Desktop accounts side by side", size: 24, weight: .regular,
-     color: NSColor(white: 0.35, alpha: 1), centerY: 110)
+text("Blocked by macOS? System Settings › Privacy & Security › Open Anyway", size: 23, weight: .medium,
+     color: NSColor(srgbRed: 0.30, green: 0.27, blue: 0.85, alpha: 1), centerY: 110)
 text("Unofficial · not affiliated with Anthropic", size: 20, weight: .regular,
      color: NSColor(white: 0.5, alpha: 1), centerY: 66)
 image.unlockFocus()

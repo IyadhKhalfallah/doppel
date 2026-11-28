@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `install.sh`: one-command install and update (`curl … | bash`) that avoids macOS's Gatekeeper prompt for the not-yet-notarized app. It checks the bundle ID and signature before installing.
+- The DMG window and README explain the "Doppel Not Opened" message and the Open Anyway steps.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added
