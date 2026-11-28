@@ -42,6 +42,21 @@ open -n --env HOME="$(mktemp -d)" --env DOPPEL_NO_LSREGISTER=1 app/build/Doppel.
 
 `app/Sources/Doppel/DebugSnapshot.swift` can render the app's windows to PNG (for screenshots and visual checks) when `DOPPEL_SNAPSHOT_DIR` is set.
 
+Development switches (environment variables, never set in normal use):
+
+| Variable | Effect |
+|---|---|
+| `DOPPEL_FEED_URL` | Use another appcast, e.g. a local one, to test self-updates |
+| `DOPPEL_UPDATE_TEST=1` | Check for updates at launch and download silently (installs on quit) |
+| `DOPPEL_SELF_MOVE_TEST_DEST=<dir>` | Accept the move-to-Applications prompt and move into `<dir>` |
+| `DOPPEL_NO_SELF_MOVE=1`, `DOPPEL_NO_NOTIFY=1` | Skip the move prompt / notifications |
+
+### Releasing
+
+1. Bump `DOPPEL_VERSION` in `doppel` and add the changes to `CHANGELOG.md`.
+2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. CI builds the app, signs the update with the `SPARKLE_PRIVATE_KEY` secret, and attaches `Doppel.dmg`, `Doppel-X.Y.Z.dmg`, `Doppel-X.Y.Z.zip` and `appcast.xml` to the release. Without that secret it attaches nothing, because a release without a matching signed appcast would break self-updates.
+
 ## Reporting bugs
 
 Please include:

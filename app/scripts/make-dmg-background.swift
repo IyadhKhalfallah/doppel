@@ -26,7 +26,8 @@ func text(_ s: String, size: CGFloat, weight: NSFont.Weight, color: NSColor, cen
 }
 
 // Title (window y=70 from top)
-text("Drag Doppel to Applications", size: 44, weight: .semibold, color: NSColor(white: 0.15, alpha: 1), centerY: H - 140)
+text("Drag Doppel to Applications", size: 44, weight: .semibold, color: NSColor(white: 0.15, alpha: 1), centerY: H - 130)
+text("or just open Doppel: it moves itself there", size: 24, weight: .regular, color: NSColor(white: 0.4, alpha: 1), centerY: H - 190)
 
 // Arrow between the two icons (icons centered at x=165 and x=495, y=200 in window points)
 let y = H - 400

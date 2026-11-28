@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-DOPPEL_VERSION="0.2.0"
+DOPPEL_VERSION="0.3.0"
 
 # ---------------------------------------------------------------------------
 # Paths (overridable for tests)
@@ -38,6 +38,102 @@ ASSUME_YES="${DOPPEL_ASSUME_YES:-0}"
 # Entitlements that only Anthropic's own signature may carry. An ad-hoc
 # signed copy that keeps them is killed by the kernel at launch.
 RESTRICTED_ENTITLEMENTS="com.apple.application-identifier com.apple.developer.team-identifier keychain-access-groups com.apple.developer.associated-domains com.apple.developer.applesignin aps-environment com.apple.developer.icloud-container-identifiers com.apple.developer.ubiquity-kvstore-identifier com.apple.developer.icloud-services"
+
+# Badge colours for profile icons ("none" keeps Claude's own icon).
+PALETTE="indigo blue teal green orange pink purple red gray"
+color_hex() {
+  case "$1" in
+    indigo) echo 4F46E5 ;; blue) echo 2563EB ;; teal) echo 0D9488 ;; green) echo 16A34A ;;
+    orange) echo EA580C ;; pink) echo DB2777 ;; purple) echo 9333EA ;; red) echo DC2626 ;;
+    gray) echo 52525B ;; *) return 1 ;;
+  esac
+}
+valid_color() { [[ "$1" == "none" ]] || color_hex "$1" >/dev/null; }
+# Colours picked automatically. Red would look like a notification badge and
+# orange would vanish against Claude's icon, so those are opt-in only.
+AUTO_PALETTE="indigo blue teal green purple pink"
+# A stable colour per profile name, so icons don't change between runs.
+default_color() {
+  local sum n=0 c
+  sum="$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+  local idx=$(( sum % 6 ))
+  for c in $AUTO_PALETTE; do [[ $n == "$idx" ]] && { echo "$c"; return; }; n=$((n+1)); done
+}
+# "client-a" -> "CA", "work" -> "W"
+default_label() {
+  local words; words="$(title_case "$1")"
+  printf '%s' "$words" | awk '{ s=""; for (i=1;i<=NF && i<=2;i++) s=s substr($i,1,1); print toupper(s) }'
+}
+valid_label() { [[ "$1" =~ ^[A-Za-z0-9]{0,2}$ ]]; }
+
+# Draws a badge onto Claude's icon with AppKit, through the JavaScript for
+# Automation that ships with macOS (no developer tools needed).
+# shellcheck disable=SC2016  # JavaScript source, not shell
+BADGE_JS='ObjC.import('\''AppKit'\'');
+function run(argv) {
+  const src = argv[0], out = argv[1], hex = argv[2], label = argv[3] || '\'''\'';
+  const S = 1024;
+  const img = $.NSImage.alloc.initWithContentsOfFile(src);
+  if (img.isNil()) throw new Error('\''cannot read '\'' + src);
+  const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+    null, S, S, 8, 4, true, false, '\''NSDeviceRGBColorSpace'\'', 0, 0);
+  const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+  $.NSGraphicsContext.saveGraphicsState;
+  $.NSGraphicsContext.setCurrentContext(ctx);
+  img.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, S, S), $.NSMakeRect(0, 0, 0, 0), 2, 1.0);
+  const r = parseInt(hex.slice(0, 2), 16) / 255, g = parseInt(hex.slice(2, 4), 16) / 255, b = parseInt(hex.slice(4, 6), 16) / 255;
+  const D = 400, cx = 790, cy = 236;
+  const circle = $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(cx - D / 2, cy - D / 2, D, D));
+  $.NSColor.colorWithSRGBRedGreenBlueAlpha(1, 1, 1, 1).setFill; 
+  $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(cx - D / 2 - 22, cy - D / 2 - 22, D + 44, D + 44)).fill;
+  $.NSColor.colorWithSRGBRedGreenBlueAlpha(r, g, b, 1).setFill;
+  circle.fill;
+  if (label.length) {
+    const size = label.length > 1 ? 180 : 240;
+    const font = $.NSFont.systemFontOfSizeWeight(size, 0.56);
+    const attrs = $.NSDictionary.dictionaryWithObjectsForKeys(
+      $([font, $.NSColor.whiteColor]), $([$.NSFontAttributeName, $.NSForegroundColorAttributeName]));
+    const str = $(label);
+    const sz = str.sizeWithAttributes(attrs);
+    str.drawAtPointWithAttributes($.NSMakePoint(cx - sz.width / 2, cy - sz.height / 2), attrs);
+  }
+  $.NSGraphicsContext.restoreGraphicsState;
+  const png = rep.representationUsingTypeProperties(4, $({}));
+  if (!png.writeToFileAtomically(out, true)) throw new Error('\''cannot write '\'' + out);
+}
+'
+
+# render_icon <app> : replaces the copy's icon with a badged one (best effort)
+render_icon() {
+  local app="$1" res="$1/Contents/Resources" plist="$1/Contents/Info.plist"
+  [[ "$P_COLOR" != "none" ]] || return 0
+  local src_icon; src_icon="$(plist_get "$SRC_APP/Contents/Info.plist" CFBundleIconFile)"
+  [[ -n "$src_icon" ]] || return 0
+  [[ "$src_icon" == *.icns ]] || src_icon="$src_icon.icns"
+  [[ -f "$SRC_APP/Contents/Resources/$src_icon" ]] || { warn "Couldn't find Claude's icon; keeping it as is."; return 0; }
+  local work; work="$(mktemp -d "${TMPDIR:-/tmp}/doppel-icon.XXXXXX")"
+  printf '%s' "$BADGE_JS" > "$work/badge.js"
+  if ! osascript -l JavaScript "$work/badge.js" "$SRC_APP/Contents/Resources/$src_icon" "$work/icon.png" \
+       "$(color_hex "$P_COLOR")" "$P_LABEL" >/dev/null 2>&1; then
+    warn "Couldn't draw the profile icon; keeping Claude's icon."
+    rm -rf "$work"; return 0
+  fi
+  local set="$work/doppel.iconset" s
+  mkdir -p "$set"
+  for s in 16 32 128 256 512; do
+    sips -z "$s" "$s" "$work/icon.png" --out "$set/icon_${s}x${s}.png" >/dev/null 2>&1
+    sips -z $((s*2)) $((s*2)) "$work/icon.png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null 2>&1
+  done
+  if iconutil -c icns "$set" -o "$res/doppel-icon.icns" 2>/dev/null; then
+    plutil -replace CFBundleIconFile -string "doppel-icon.icns" "$plist"
+    # An asset-catalog icon would win over the .icns, so drop the reference.
+    plutil -remove CFBundleIconName "$plist" >/dev/null 2>&1 || true
+    plutil -replace DoppelIcon -string "$P_COLOR:$P_LABEL" "$plist"
+  else
+    warn "Couldn't build the profile icon; keeping Claude's icon."
+  fi
+  rm -rf "$work"
+}
 
 # ---------------------------------------------------------------------------
 # Output helpers
@@ -166,15 +262,19 @@ profile_exists() { [[ -f "$(profile_file "$1")" ]]; }
 load_profile() {
   local f; f="$(profile_file "$1")"
   [[ -f "$f" ]] || die "No profile named '$1'. Run 'doppel list' to see your profiles."
-  P_NAME="" P_DISPLAY="" P_APP="" P_DATA_DIR="" P_CODE_DIR="" P_SHARE_CODE=0 P_BUNDLE_ID=""
+  P_NAME="" P_DISPLAY="" P_APP="" P_DATA_DIR="" P_CODE_DIR="" P_SHARE_CODE=0 P_BUNDLE_ID="" P_COLOR="" P_LABEL="-"
   local k v
   while IFS='=' read -r k v || [[ -n "$k" ]]; do
     case "$k" in
       NAME) P_NAME="$v" ;; DISPLAY) P_DISPLAY="$v" ;; APP) P_APP="$v" ;;
       DATA_DIR) P_DATA_DIR="$v" ;; CODE_DIR) P_CODE_DIR="$v" ;;
       SHARE_CODE) P_SHARE_CODE="$v" ;; BUNDLE_ID) P_BUNDLE_ID="$v" ;;
+      COLOR) P_COLOR="$v" ;; LABEL) P_LABEL="$v" ;;
     esac
   done < "$f"
+  # Profiles from older versions have no icon settings: use the defaults.
+  valid_color "$P_COLOR" || P_COLOR="$(default_color "$1")"
+  [[ "$P_LABEL" != "-" ]] && valid_label "$P_LABEL" || P_LABEL="$(default_label "$1")"
   [[ "$P_NAME" == "$1" ]] || die "Profile file $f is damaged (name mismatch)."
   [[ -n "$P_APP" && -n "$P_DATA_DIR" && -n "$P_BUNDLE_ID" ]] || die "Profile file $f is damaged (missing fields)."
 }
@@ -188,8 +288,8 @@ save_profile() {
   done
   {
     printf '# doppel profile. Change it with doppel commands, not by hand.\n'
-    printf 'NAME=%s\nDISPLAY=%s\nAPP=%s\nDATA_DIR=%s\nCODE_DIR=%s\nSHARE_CODE=%s\nBUNDLE_ID=%s\n' \
-      "$P_NAME" "$P_DISPLAY" "$P_APP" "$P_DATA_DIR" "$P_CODE_DIR" "$P_SHARE_CODE" "$P_BUNDLE_ID"
+    printf 'NAME=%s\nDISPLAY=%s\nAPP=%s\nDATA_DIR=%s\nCODE_DIR=%s\nSHARE_CODE=%s\nBUNDLE_ID=%s\nCOLOR=%s\nLABEL=%s\n' \
+      "$P_NAME" "$P_DISPLAY" "$P_APP" "$P_DATA_DIR" "$P_CODE_DIR" "$P_SHARE_CODE" "$P_BUNDLE_ID" "$P_COLOR" "$P_LABEL"
   } > "$f.tmp"
   mv "$f.tmp" "$f"
 }
@@ -295,6 +395,11 @@ build_app() {
   write_launcher "$tmp" "$exe"
   plutil -replace CFBundleExecutable -string "$LAUNCHER_NAME" "$plist"
 
+  if [[ "$P_COLOR" != "none" ]]; then
+    say "Drawing its icon ($P_COLOR${P_LABEL:+, $P_LABEL})"
+    render_icon "$tmp"
+  fi
+
   say "Re-signing the copy locally"
   if ! sign_app "$tmp" "$exe"; then
     safe_rm_rf "$tmp" "a temporary build folder"
@@ -312,6 +417,7 @@ build_app() {
   else
     mv "$tmp" "$P_APP"
   fi
+  touch "$P_APP"
   lsregister -f "$P_APP"
 
   mkdir -p "$P_DATA_DIR"
@@ -325,7 +431,7 @@ build_app() {
 # Commands
 # ---------------------------------------------------------------------------
 cmd_create() {
-  local name="" display="" data_dir="" code_dir="" share=0 bundle_id="" copy_from=""
+  local name="" display="" data_dir="" code_dir="" share=0 bundle_id="" copy_from="" color="" label="-"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --name) display="${2:?--name needs a value}"; shift 2 ;;
@@ -334,6 +440,8 @@ cmd_create() {
       --share-code-dir) share=1; shift ;;
       --bundle-id) bundle_id="${2:?--bundle-id needs a value}"; shift 2 ;;
       --copy-sessions-from) copy_from="${2:?--copy-sessions-from needs a value}"; shift 2 ;;
+      --color) color="${2:?--color needs a value}"; shift 2 ;;
+      --label) label="${2-}"; [[ $# -ge 2 ]] || die "--label needs a value"; shift 2 ;;
       -y|--yes) ASSUME_YES=1; shift ;;
       -*) die "Unknown option for create: $1" ;;
       *) [[ -z "$name" ]] || die "create takes one profile name."; name="$1"; shift ;;
@@ -346,6 +454,8 @@ cmd_create() {
   if [[ -n "$copy_from" && "$copy_from" != "default" ]]; then
     profile_exists "$copy_from" || die "No profile named '$copy_from' to copy sessions from."
   fi
+  [[ -z "$color" ]] || valid_color "$color" || die "Unknown colour '$color'. Pick one of: $PALETTE none"
+  [[ "$label" == "-" ]] || valid_label "$label" || die "The label is up to 2 letters or digits."
 
   local cap; cap="$(capitalize "$name")"
   local new_display="${display:-Claude $(title_case "$name")}"
@@ -366,9 +476,10 @@ cmd_create() {
   assert_safe_target "$new_data" "the data folder"
   [[ "$share" == "1" ]] || assert_safe_target "$new_code" "the Claude Code folder"
 
-  local n
+  local n used_colors=""
   for n in $(profile_names); do
     load_profile "$n"
+    used_colors="$used_colors $P_COLOR "
     [[ "$P_DATA_DIR" != "$new_data" ]] || die "Profile '$n' already uses $new_data."
     [[ "$P_APP" != "$new_app" ]] || die "Profile '$n' already uses $new_app."
     [[ "$P_BUNDLE_ID" != "$new_id" ]] || die "Profile '$n' already uses bundle ID $new_id."
@@ -377,6 +488,19 @@ cmd_create() {
 
   P_NAME="$name" P_DISPLAY="$new_display" P_APP="$new_app" P_DATA_DIR="$new_data"
   P_CODE_DIR="$new_code" P_SHARE_CODE="$share" P_BUNDLE_ID="$new_id"
+  P_COLOR="$color"
+  if [[ -z "$P_COLOR" ]]; then
+    # Start from the name's own colour, but prefer one no other profile uses.
+    local start c n2=0 picked="" ordered=""
+    start="$(default_color "$name")"
+    for c in $AUTO_PALETTE $AUTO_PALETTE; do
+      [[ -n "$ordered" || "$c" == "$start" ]] && ordered="$ordered $c"
+      n2=$((n2+1))
+    done
+    for c in $ordered; do [[ "$used_colors" == *" $c "* ]] || { picked="$c"; break; }; done
+    P_COLOR="${picked:-$start}"
+  fi
+  if [[ "$label" == "-" ]]; then P_LABEL="$(default_label "$name")"; else P_LABEL="$label"; fi
 
   printf '\n%sNew profile "%s"%s\n' "$C_BOLD" "$P_NAME" "$C_OFF"
   info "App:          $P_APP"
@@ -387,6 +511,7 @@ cmd_create() {
     info "Claude Code:  $P_CODE_DIR"
   fi
   info "Bundle ID:    $P_BUNDLE_ID"
+  if [[ "$P_COLOR" == "none" ]]; then info "Icon:         Claude's own"; else info "Icon:         $P_COLOR badge${P_LABEL:+ \"$P_LABEL\"}"; fi
   echo
 
   if [[ -e "$P_APP" ]]; then
@@ -488,6 +613,53 @@ cmd_share() {
   fi
 }
 
+cmd_style() {
+  local name="" color="" label="-"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --color) color="${2:?--color needs a value}"; shift 2 ;;
+      --label) label="${2-}"; [[ $# -ge 2 ]] || die "--label needs a value"; shift 2 ;;
+      -y|--yes) ASSUME_YES=1; shift ;;
+      -*) die "Unknown option for style: $1" ;;
+      *) name="$1"; shift ;;
+    esac
+  done
+  [[ -n "$name" ]] || die "Usage: doppel style <name> [--color <$(echo "$PALETTE" | tr ' ' '|')|none>] [--label XY]"
+  [[ -n "$color" || "$label" != "-" ]] || die "Give --color and/or --label."
+  [[ -z "$color" ]] || valid_color "$color" || die "Unknown colour '$color'. Pick one of: $PALETTE none"
+  [[ "$label" == "-" ]] || valid_label "$label" || die "The label is up to 2 letters or digits."
+  load_profile "$name"
+  require_macos
+  require_quit "$P_APP" "$P_DISPLAY"
+  [[ -z "$color" ]] || P_COLOR="$color"
+  [[ "$label" == "-" ]] || P_LABEL="$label"
+
+  if [[ -d "$P_APP" && "$(plist_get "$P_APP/Contents/Info.plist" CFBundleExecutable)" == "$LAUNCHER_NAME" ]]; then
+    local plist="$P_APP/Contents/Info.plist"
+    if [[ "$P_COLOR" == "none" ]]; then
+      local src_plist="$SRC_APP/Contents/Info.plist" v
+      v="$(plist_get "$src_plist" CFBundleIconFile)"; [[ -z "$v" ]] || plutil -replace CFBundleIconFile -string "$v" "$plist"
+      v="$(plist_get "$src_plist" CFBundleIconName)"; [[ -z "$v" ]] || plutil -replace CFBundleIconName -string "$v" "$plist"
+      plutil -remove DoppelIcon "$plist" >/dev/null 2>&1 || true
+      rm -f "$P_APP/Contents/Resources/doppel-icon.icns"
+    else
+      say "Drawing its icon ($P_COLOR${P_LABEL:+, $P_LABEL})"
+      render_icon "$P_APP"
+    fi
+    if ! { codesign --force --sign - "$P_APP" >/dev/null 2>&1 && codesign --verify "$P_APP" >/dev/null 2>&1; }; then
+      say "Re-signing failed; rebuilding the copy instead"
+      build_app
+    fi
+    touch "$P_APP"
+    lsregister -f "$P_APP"
+  else
+    build_app
+  fi
+  save_profile
+  ok "$P_DISPLAY now has $([[ "$P_COLOR" == "none" ]] && echo "Claude's own icon" || echo "a $P_COLOR badge${P_LABEL:+ \"$P_LABEL\"}")."
+  info "If the Dock still shows the old icon, it updates the next time you open the app."
+}
+
 cmd_copy_sessions() {
   local from="" to="" worktrees=0
   while [[ $# -gt 0 ]]; do
@@ -544,9 +716,12 @@ profile_json() {
     is_running "$P_APP" && running=1
     [[ -n "$src_ver" && "$ver" != "$src_ver" ]] && outdated=1
   fi
-  printf '{"name":%s,"display":%s,"app":%s,"data_dir":%s,"code_dir":%s,"share_code":%s,"bundle_id":%s,"installed":%s,"running":%s,"version":%s,"outdated":%s}' \
+  local icon=""
+  if [[ -f "$P_APP/Contents/Resources/doppel-icon.icns" ]]; then icon="$P_APP/Contents/Resources/doppel-icon.icns"; fi
+  printf '{"name":%s,"display":%s,"app":%s,"data_dir":%s,"code_dir":%s,"share_code":%s,"bundle_id":%s,"color":%s,"label":%s,"icon":%s,"installed":%s,"running":%s,"version":%s,"outdated":%s}' \
     "$(json_str "$P_NAME")" "$(json_str "$P_DISPLAY")" "$(json_str "$P_APP")" "$(json_str "$P_DATA_DIR")" \
     "$(json_str "$P_CODE_DIR")" "$(json_bool "$P_SHARE_CODE")" "$(json_str "$P_BUNDLE_ID")" \
+    "$(json_str "$P_COLOR")" "$(json_str "$P_LABEL")" "$(json_str "$icon")" \
     "$(json_bool "$installed")" "$(json_bool "$running")" "$(json_str "$ver")" "$(json_bool "$outdated")"
 }
 
@@ -561,8 +736,10 @@ cmd_list() {
     local src_installed=0 src_running=0
     [[ -d "$SRC_APP" ]] && src_installed=1
     is_running "$SRC_APP" && src_running=1
-    printf '{"doppel":%s,"claude":{"app":%s,"installed":%s,"running":%s,"version":%s,"data_dir":%s,"code_dir":%s},"profiles":[' \
-      "$(json_str "$DOPPEL_VERSION")" "$(json_str "$SRC_APP")" "$(json_bool "$src_installed")" "$(json_bool "$src_running")" \
+    local palette_json="" c
+    for c in $PALETTE; do palette_json="$palette_json${palette_json:+,}{\"name\":\"$c\",\"hex\":\"$(color_hex "$c")\"}"; done
+    printf '{"doppel":%s,"palette":[%s],"claude":{"app":%s,"installed":%s,"running":%s,"version":%s,"data_dir":%s,"code_dir":%s},"profiles":[' \
+      "$(json_str "$DOPPEL_VERSION")" "$palette_json" "$(json_str "$SRC_APP")" "$(json_bool "$src_installed")" "$(json_bool "$src_running")" \
       "$(json_str "$src_ver")" "$(json_str "$DEFAULT_DATA_DIR")" "$(json_str "$DEFAULT_CODE_DIR")"
     local first=1
     for n in $names; do
@@ -761,6 +938,14 @@ doctor_profile() {
     check warn "Copy is Claude $v, your normal Claude is $sv"; needs_rebuild=1
   fi
 
+  if [[ "$P_COLOR" == "none" ]]; then
+    check ok "Uses Claude's own icon"
+  elif [[ "$(plist_get "$plist" DoppelIcon)" == "$P_COLOR:$P_LABEL" && -f "$P_APP/Contents/Resources/doppel-icon.icns" ]]; then
+    check ok "Has its own icon ($P_COLOR${P_LABEL:+, $P_LABEL})"
+  else
+    check warn "Doesn't have its profile icon yet"; needs_rebuild=1
+  fi
+
   if codesign --verify "$P_APP" >/dev/null 2>&1; then
     check ok "Signature valid"
   else
@@ -883,10 +1068,13 @@ Profiles
       --share-code-dir            Share ~/.claude with your normal Claude
       --bundle-id <id>            Bundle ID (default: $BASE_BUNDLE_ID.<name>)
       --copy-sessions-from <src>  Copy Code sessions from "default" or a profile
+      --color <colour>            Icon badge: $PALETTE, none
+      --label <XY>                Letters on the badge (default: initials)
   list [--json]                 Show profiles and their state
   open <name>                   Open a profile (or "default")
   code <name> [args]            Run the Claude Code CLI with that profile's config
   share <name> on|off           Share ~/.claude with your normal Claude, or stop
+  style <name> [--color c] [--label XY]   Change the profile's icon badge
   rebuild <name>... | --all     Refresh copies after Claude updates (keeps logins)
   remove <name> [--purge]       Delete a copy (--purge also deletes its folders)
 
@@ -919,6 +1107,7 @@ main() {
     create)                 cmd_create "$@" ;;
     rebuild)                cmd_rebuild "$@" ;;
     share)                  cmd_share "$@" ;;
+    style)                  cmd_style "$@" ;;
     copy-sessions)          cmd_copy_sessions "$@" ;;
     list|ls)                cmd_list "$@" ;;
     open)                   cmd_open "$@" ;;

@@ -4,8 +4,15 @@ import Foundation
 
 struct ListOutput: Decodable {
     let doppel: String
+    let palette: [PaletteColor]?
     let claude: ClaudeInfo
     let profiles: [Profile]
+}
+
+struct PaletteColor: Decodable, Hashable, Identifiable {
+    let name: String
+    let hex: String
+    var id: String { name }
 }
 
 struct ClaudeInfo: Decodable, Hashable {
@@ -25,6 +32,9 @@ struct Profile: Decodable, Identifiable, Hashable {
     let codeDir: String
     let shareCode: Bool
     let bundleId: String
+    let color: String
+    let label: String
+    let icon: String
     let installed: Bool
     let running: Bool
     let version: String
@@ -102,6 +112,23 @@ enum Naming {
 
 /// The home folder the doppel engine uses ($HOME), so paths match the CLI.
 var homeDir: String { ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory() }
+
+import SwiftUI
+
+extension Color {
+    init(hex: String) {
+        let v = UInt64(hex, radix: 16) ?? 0x4F46E5
+        self.init(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255,
+                  blue: Double(v & 0xFF) / 255, opacity: 1)
+    }
+}
+
+/// Fallback palette, matching the CLI, for when list --json has none.
+let defaultPalette: [PaletteColor] = [
+    .init(name: "indigo", hex: "4F46E5"), .init(name: "blue", hex: "2563EB"), .init(name: "teal", hex: "0D9488"),
+    .init(name: "green", hex: "16A34A"), .init(name: "orange", hex: "EA580C"), .init(name: "pink", hex: "DB2777"),
+    .init(name: "purple", hex: "9333EA"), .init(name: "red", hex: "DC2626"), .init(name: "gray", hex: "52525B"),
+]
 
 extension String {
     /// Replaces the home folder with ~ for display.

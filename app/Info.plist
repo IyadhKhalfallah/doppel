@@ -15,6 +15,10 @@
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>SUFeedURL</key><string>https://github.com/IyadhKhalfallah/doppel/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>Go2LL27FvlDPgzxEffNAWX2FY1/bfUkV2/XFRMk8C/w=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
   <key>NSHumanReadableCopyright</key><string>MIT License. Unofficial; not affiliated with Anthropic.</string>
 </dict>
 </plist>

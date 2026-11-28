@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 
 /// One running or finished action, shown in the activity sheet.
@@ -20,6 +21,8 @@ struct FollowUp {
 
 @MainActor
 final class Store: ObservableObject {
+    static let shared = Store()
+
     @Published private(set) var list: ListOutput?
     @Published private(set) var doctor: DoctorOutput?
     @Published private(set) var loadError: String?
@@ -30,8 +33,13 @@ final class Store: ObservableObject {
 
     private var timer: Timer?
     private var started = false
+    private var lastListRefresh = Date.distantPast
 
     var profiles: [Profile] { list?.profiles ?? [] }
+    var palette: [PaletteColor] { list?.palette ?? defaultPalette }
+    func swatch(_ name: String) -> Color? {
+        palette.first { $0.name == name }.map { Color(hex: $0.hex) }
+    }
     var claude: ClaudeInfo? { list?.claude }
     var unmanaged: [Unmanaged] { doctor?.unmanaged ?? [] }
     var outdatedProfiles: [Profile] { profiles.filter { $0.installed && $0.outdated } }
@@ -48,6 +56,8 @@ final class Store: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isBusy else { return }
+                // Every 3s while Doppel is in front, once a minute in the background.
+                if !NSApp.isActive && Date().timeIntervalSince(self.lastListRefresh) < 60 { return }
                 await self.refreshList()
             }
         }
@@ -63,6 +73,8 @@ final class Store: ObservableObject {
     }
 
     func refreshList() async {
+        lastListRefresh = Date()
+        defer { ProfileAutoUpdater.shared.evaluate() }
         let result = await Engine.shared.run(["list", "--json"])
         guard result.succeeded, let data = result.stdout.data(using: .utf8) else {
             loadError = result.errorMessage

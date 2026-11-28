@@ -17,6 +17,8 @@ OUT="build/Doppel.app"
 rm -rf build
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp "$BIN_DIR/Doppel" "$OUT/Contents/MacOS/Doppel"
+mkdir -p "$OUT/Contents/Frameworks"
+ditto "$BIN_DIR/Sparkle.framework" "$OUT/Contents/Frameworks/Sparkle.framework"
 install -m 0755 ../doppel "$OUT/Contents/Resources/doppel"
 sed "s/__VERSION__/$VERSION/g" Info.plist > "$OUT/Contents/Info.plist"
 
@@ -31,8 +33,12 @@ done
 iconutil -c icns "$ICONSET" -o "$OUT/Contents/Resources/AppIcon.icns"
 
 echo "==> Signing (ad hoc)"
-codesign --force --deep --sign - "$OUT"
-codesign --verify "$OUT"
+# Sign Sparkle first, then the app with a designated requirement tied to the
+# bundle ID (not to this build's hash), so later versions count as the same
+# app and Sparkle accepts them as updates.
+codesign --force --deep --sign - "$OUT/Contents/Frameworks/Sparkle.framework"
+codesign --force --sign - -r='designated => identifier "io.github.iyadhkhalfallah.doppel"' "$OUT"
+codesign --verify --deep --strict "$OUT"
 
 ditto -c -k --keepParent "$OUT" "build/Doppel-$VERSION.zip"
 if [[ "${DOPPEL_NO_DMG:-0}" != "1" ]]; then

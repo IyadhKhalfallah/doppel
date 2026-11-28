@@ -6,8 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
-- A drag-to-install **DMG** for Doppel.app, with a styled window and volume icon. Releases now get the DMG and the zip attached automatically by CI.
+- **Profile icons.** Each copy gets a coloured badge with its initials on its Dock, ⌘Tab and Spotlight icon. `create --color/--label`, `doppel style`, and controls in the app. Drawn with built-in macOS tools only.
+- **Automatic profile updates.** When Claude updates, Doppel.app rebuilds copies that aren't running in the background and running ones once they quit, with notifications. Optional launch at login, starting in the menu bar.
+- **Self-updating app** through Sparkle: Doppel checks a signed appcast attached to each release and installs new versions in one click (or automatically).
+- **Self-move:** opening Doppel from the DMG offers to move it to Applications, relaunch and eject the disk.
+- A drag-to-install **DMG** with a styled window and volume icon. CI attaches `Doppel.dmg` (always the latest), the versioned DMG and zip, and `appcast.xml` to releases.
+- `doctor` flags copies missing their profile icon; `list --json` includes colour, label, icon and the palette.
+
+### Changed
+- New profiles take a colour that no other profile uses. Red and orange are never picked automatically.
 
 ## [0.2.0] - 2026-11-28
 
@@ -38,6 +48,7 @@ All notable changes to this project are documented here. The format follows
 - Guards that refuse to write to `/Applications/Claude.app`, `~/Library/Application Support/Claude` or `~/.claude`.
 - Integration test suite using a fake Claude.app in a throwaway HOME, and CI on macOS.
 
-[Unreleased]: https://github.com/IyadhKhalfallah/doppel/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/IyadhKhalfallah/doppel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/IyadhKhalfallah/doppel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/IyadhKhalfallah/doppel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/IyadhKhalfallah/doppel/releases/tag/v0.1.0

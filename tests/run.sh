@@ -44,6 +44,8 @@ make_fake_claude() {
   <key>CFBundleDisplayName</key><string>Claude</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleIconFile</key><string>electron.icns</string>
+  <key>CFBundleIconName</key><string>Claude</string>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLSchemes</key><array><string>claude</string></array>
   </dict></array>
@@ -57,8 +59,20 @@ EOF
   chmod +x "$app/Contents/MacOS/Claude"
   printf '#!/bin/sh\n' > "$app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
   chmod +x "$app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
+  mkdir -p "$app/Contents/Resources"
+  cp "$ICON_FIXTURE" "$app/Contents/Resources/electron.icns"
   codesign --force --deep --sign - "$app" >/dev/null 2>&1
 }
+
+# A small real .icns for the fake app (drawn with the same built-in tools).
+ICON_FIXTURE="$TMP/fixture.icns"
+mkdir -p "$TMP/fixture.iconset"
+osascript -l JavaScript -e "ObjC.import('AppKit'); var r=\$.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null,1024,1024,8,4,true,false,'NSDeviceRGBColorSpace',0,0); \$.NSGraphicsContext.setCurrentContext(\$.NSGraphicsContext.graphicsContextWithBitmapImageRep(r)); \$.NSColor.orangeColor.setFill; \$.NSRectFill(\$.NSMakeRect(100,100,824,824)); r.representationUsingTypeProperties(4,\$({})).writeToFileAtomically('$TMP/fixture.png',true)" >/dev/null
+for s in 16 32 128 256 512; do
+  sips -z $s $s "$TMP/fixture.png" --out "$TMP/fixture.iconset/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s*2)) $((s*2)) "$TMP/fixture.png" --out "$TMP/fixture.iconset/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$TMP/fixture.iconset" -o "$ICON_FIXTURE"
 
 make_fake_claude "1.0.0"
 SRC_SUM="$(find "$DOPPEL_SOURCE_APP" -type f -exec md5 -q {} + | md5 -q)"
@@ -197,6 +211,33 @@ check "copy-sessions --with-worktrees" "$DOPPEL" copy-sessions default sess --wi
 check "worktrees copied" test -f "$HOME/Library/Application Support/Claude-Sess/git-worktrees.json"
 rm -f "$DEFAULT_DATA/git-worktrees.json"
 DEFAULT_SUM="$(default_sum)"
+
+t "profile icons"
+check "create with colour and label" "$DOPPEL" create brand --color teal --label BR --yes
+BAPP="$HOME/Applications/Claude Brand.app"
+check "icon file written" test -s "$BAPP/Contents/Resources/doppel-icon.icns"
+check "plist points at the new icon" test "$(plist "$BAPP/Contents/Info.plist" CFBundleIconFile)" = "doppel-icon.icns"
+refute "asset-catalog icon reference removed" "$PB" -c "Print :CFBundleIconName" "$BAPP/Contents/Info.plist"
+check "icon marker matches" test "$(plist "$BAPP/Contents/Info.plist" DoppelIcon)" = "teal:BR"
+check "signature valid with icon" codesign --verify "$BAPP"
+check "doctor reports the icon" bash -c "'$DOPPEL' doctor | grep -q 'Has its own icon (teal, BR)'"
+check "list --json has colour, label and icon" bash -c "'$DOPPEL' list --json | python3 -c 'import json,sys; d=json.load(sys.stdin); p=[x for x in d[\"profiles\"] if x[\"name\"]==\"brand\"][0]; assert p[\"color\"]==\"teal\" and p[\"label\"]==\"BR\" and p[\"icon\"].endswith(\"doppel-icon.icns\"); assert len(d[\"palette\"])==9'"
+refute "unknown colour refused" "$DOPPEL" style brand --color mauve
+refute "long label refused" "$DOPPEL" style brand --label ABC
+check "style changes colour" "$DOPPEL" style brand --color pink
+check "marker updated" test "$(plist "$BAPP/Contents/Info.plist" DoppelIcon)" = "pink:BR"
+check "signature valid after style" codesign --verify "$BAPP"
+check "style none restores Claude's icon" "$DOPPEL" style brand --color none
+check "original icon file back" test "$(plist "$BAPP/Contents/Info.plist" CFBundleIconFile)" = "electron.icns"
+check "asset icon name back" test "$(plist "$BAPP/Contents/Info.plist" CFBundleIconName)" = "Claude"
+check "doctor clean with no badge" "$DOPPEL" doctor
+check "default label is initials" bash -c "'$DOPPEL' list --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [p for p in d[\"profiles\"] if p[\"name\"]==\"client-a\"][0][\"label\"]==\"CA\"'"
+plutil -remove DoppelIcon "$BAPP/Contents/Info.plist"; "$DOPPEL" style brand --color blue >/dev/null
+plutil -remove DoppelIcon "$BAPP/Contents/Info.plist"; codesign --force --sign - "$BAPP" >/dev/null 2>&1
+refute "doctor flags a missing icon" "$DOPPEL" doctor
+check "rebuild restores it" "$DOPPEL" rebuild brand --yes
+check "doctor clean again" "$DOPPEL" doctor
+check "remove brand" "$DOPPEL" remove brand --purge --yes
 
 t "JSON output"
 check "list --json is valid JSON" bash -c "'$DOPPEL' list --json | python3 -m json.tool"

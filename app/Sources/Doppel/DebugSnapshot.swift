@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Development aid for visual checks and README screenshots. Only active when
 /// DOPPEL_SNAPSHOT_DIR is set: the app renders its own windows to PNG files
@@ -7,7 +8,7 @@ import AppKit
 ///
 ///   DOPPEL_SNAPSHOT_DIR=/tmp/shots
 ///   DOPPEL_SNAPSHOT_SELECT=claude | profile:<name> | unmanaged:<app path>
-///   DOPPEL_SNAPSHOT_SHEET=new | health
+///   DOPPEL_SNAPSHOT_SHEET=new | health | settings
 ///   DOPPEL_SNAPSHOT_ACTION="rebuild work"   (runs through the normal action path)
 ///   DOPPEL_SNAPSHOT_QUIT=1
 enum DebugSnapshot {
@@ -25,6 +26,12 @@ enum DebugSnapshot {
             switch env["DOPPEL_SNAPSHOT_SHEET"] {
             case "new": store.showNewProfile = true
             case "health": store.showHealth = true
+            case "settings":
+                // The real Settings window can't be opened programmatically on
+                // macOS 14+, so show the same view in a plain window.
+                let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+                w.title = "Settings"
+                w.makeKeyAndOrderFront(nil)
             default: break
             }
             if let action = env["DOPPEL_SNAPSHOT_ACTION"] {

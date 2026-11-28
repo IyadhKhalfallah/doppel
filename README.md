@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://github.com/IyadhKhalfallah/doppel/releases/latest/download/Doppel.dmg"><img alt="Download latest version" src="https://img.shields.io/badge/Download_latest_version-Doppel.dmg-4F46E5?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <br>
+  <sub>macOS 13+ · Apple silicon and Intel · <a href="https://github.com/IyadhKhalfallah/doppel/releases/latest">release notes</a></sub>
+</p>
+
 # doppel
 
 **Run several Claude Desktop accounts side by side on macOS.** Work and personal, or one per client: each in its own app, all open at the same time.
@@ -43,17 +49,22 @@ Doppel.app lets you:
 - **Toggle sharing** of `~/.claude` with a switch.
 - **Copy Code sessions** between profiles, with worktree info if needed.
 - **Adopt copies you made by hand** or with an older script. Doppel finds them and takes them over with one click, keeping their login.
+- **Give each profile its own icon.** A coloured badge with its initials shows in the Dock, ⌘Tab and Spotlight, so you can tell your Claudes apart at a glance.
+- **Keep profiles updated by itself.** When Claude updates, copies that aren't running are rebuilt in the background, and running ones as soon as you quit them. Turn it on at login and Doppel lives in the menu bar.
+- **Update itself.** Doppel checks for new versions and installs them with one click (or automatically).
 - **Back up, quit, open or remove** profiles, and open any of them from the menu bar.
 
 ![New Profile sheet](docs/screenshot-new-profile.png)
 
 ### Install the app
 
-1. Download **Doppel-x.y.z.dmg** from the [latest release](https://github.com/IyadhKhalfallah/doppel/releases/latest).
-2. Open it and drag **Doppel** onto **Applications**. (A `.zip` of the app is there too if you prefer.)
+1. **[Download the latest version](https://github.com/IyadhKhalfallah/doppel/releases/latest/download/Doppel.dmg)** (Doppel.dmg).
+2. Open it and drag **Doppel** onto **Applications**, or just double-click Doppel: it offers to move itself to Applications, relaunches from there and ejects the disk.
 3. The first time you open it, macOS will say it can't verify the developer. Doppel isn't notarized by Apple yet. Either:
    - open **System Settings › Privacy & Security**, scroll down and click **Open Anyway**, or
    - run `xattr -dr com.apple.quarantine /Applications/Doppel.app` once.
+
+**Updates:** Doppel checks for new versions once a day and installs them with one click (**Doppel › Check for Updates…**). Versions before 0.3.0 can't update themselves, so install 0.3.0 once by hand.
 
 Or build it yourself (needs Xcode):
 
@@ -94,11 +105,12 @@ Your normal Claude keeps running the whole time.
 
 | Command | What it does |
 |---|---|
-| `doppel create <name> [options]` | Make a new profile. Options: `--name "Claude Work"`, `--share-code-dir`, `--copy-sessions-from default\|<profile>`, `--data-dir <path>`, `--code-dir <path>`, `--bundle-id <id>` |
+| `doppel create <name> [options]` | Make a new profile. Options: `--name "Claude Work"`, `--share-code-dir`, `--copy-sessions-from default\|<profile>`, `--color <colour>`, `--label XY`, `--data-dir <path>`, `--code-dir <path>`, `--bundle-id <id>` |
 | `doppel list [--json]` | Show profiles, their folders, whether they're running and whether they need an update |
 | `doppel open <name>` | Open a profile (`default` opens your normal Claude) |
 | `doppel code <name> [args]` | Run the Claude Code CLI with that profile's config folder |
 | `doppel share <name> on\|off` | Share `~/.claude` with your normal Claude, or stop sharing |
+| `doppel style <name> [--color c] [--label XY]` | Change the profile's icon badge. Colours: indigo, blue, teal, green, orange, pink, purple, red, gray, or `none` for Claude's own icon |
 | `doppel rebuild <name>… \| --all` | Refresh copies after Claude updates. Logins and data are kept |
 | `doppel copy-sessions <from> <to> [--with-worktrees]` | Copy the Code tab's session list, e.g. `default work`. Backs up the target first and never overwrites |
 | `doppel backup [<name>\|default]` | Back up a data folder to `~/doppel-backups` (skips the large Cowork VM image) |
@@ -128,7 +140,7 @@ Your project folders are always shared: any profile can open any folder on your 
 
 ## After Claude updates
 
-Copies don't update themselves. When your normal Claude updates, click **Update All** in the app, or run:
+Copies don't update themselves, but Doppel does it for you: with **Update profiles automatically** on (the default), copies that aren't running are rebuilt in the background when Claude updates, and running ones as soon as you quit them. Turn on **Open Doppel at login** in Settings so this happens even when you haven't opened Doppel. Without the app, run:
 
 ```bash
 doppel rebuild --all
@@ -168,6 +180,7 @@ doppel refuses to proceed if you point any option at those paths, at your home f
 ## How it works
 
 1. **Clone.** `cp -Rc` makes an APFS copy-on-write clone of Claude.app, which is instant and uses almost no extra disk.
+1. **Badge.** It draws the profile's coloured badge onto Claude's icon with AppKit, using the JavaScript for Automation built into macOS (`osascript -l JavaScript`), so no developer tools are needed.
 2. **Re-identify.** It sets a new `CFBundleIdentifier` and display name and removes the `claude://` URL scheme. `CFBundleName` stays as it is, because Electron finds its helper apps by that name and the copy crashes with *Unable to find helper app* if it changes.
 3. **Launcher.** It adds `Contents/MacOS/doppel-launch` and makes it the bundle's executable. The launcher sets `CLAUDE_CONFIG_DIR` (or unsets it when sharing) and runs the real binary with `--user-data-dir=<profile folder>`.
 4. **Re-sign.** Editing the bundle breaks Anthropic's signature, so doppel signs the copy ad hoc. It keeps the original entitlements (JIT, camera, microphone, virtualization…) and drops the few that only Anthropic's team ID may carry, because macOS kills the copy at launch otherwise.
@@ -181,7 +194,7 @@ The desktop app is a small native SwiftUI app. It bundles the `doppel` script an
 - **Cowork** may not work in profiles: it relies on a virtual machine and entitlements that may not survive local re-signing. Use your normal Claude for Cowork if it fails.
 - **Sign-in with Google or Apple, and passkeys,** may not work in profiles. Use the email code.
 - **Connectors** need to be connected again in each profile.
-- **The menu bar says "Claude"** for every profile, because `CFBundleName` can't change. Finder, Spotlight, the Dock tooltip and Doppel show the profile name.
+- **The menu bar says "Claude"** for every profile, because `CFBundleName` can't change. Finder, Spotlight, the Dock tooltip and Doppel show the profile name, and each profile's icon carries its badge.
 - **Doppel.app isn't notarized** yet, so macOS asks you to approve it once (see [Install the app](#install-the-app)).
 - **Tested** end to end on Apple silicon with macOS 15. CI also runs the tests on Intel. Reports from Intel Macs and older macOS versions are welcome.
 

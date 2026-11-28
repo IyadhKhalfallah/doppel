@@ -70,7 +70,7 @@ struct Sidebar: View {
             }
             Section("Profiles") {
                 ForEach(store.profiles) { p in
-                    SidebarRow(appPath: p.app, title: p.display, subtitle: p.statusText, dot: p.statusColor, badge: AppIcon.initials(for: p.display))
+                    SidebarRow(profile: p, store: store)
                         .tag(SidebarItem.profile(p.name))
                         .contextMenu {
                             Button("Open") { store.openApp(atPath: p.app) }.disabled(!p.installed)
@@ -104,10 +104,23 @@ struct SidebarRow: View {
     let subtitle: String
     let dot: Color?
     var badge: String? = nil
+    var badgeColor: Color = .indigo
+    var iconFile: String? = nil
+
+    init(appPath: String, title: String, subtitle: String, dot: Color?) {
+        self.appPath = appPath; self.title = title; self.subtitle = subtitle; self.dot = dot
+    }
+
+    @MainActor init(profile p: Profile, store: Store) {
+        appPath = p.app; title = p.display; subtitle = p.statusText; dot = p.statusColor
+        iconFile = p.icon
+        let ui = p.uiBadge(store)
+        badge = ui.label; badgeColor = ui.color
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            AppIcon(path: appPath, size: 28, badge: badge)
+            AppIcon(path: appPath, size: 28, badge: badge, badgeColor: badgeColor, iconFile: iconFile)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 HStack(spacing: 4) {
@@ -121,6 +134,12 @@ struct SidebarRow: View {
 }
 
 extension Profile {
+    /// Draw a badge in the UI only while the copy has no icon of its own yet.
+    @MainActor func uiBadge(_ store: Store) -> (label: String?, color: Color) {
+        guard icon.isEmpty, color != "none" else { return (nil, .indigo) }
+        return (label, store.swatch(color) ?? .indigo)
+    }
+
     var statusText: String {
         switch status {
         case .running: return outdated ? "Running · needs update" : "Running"
@@ -184,6 +203,10 @@ struct AppIcon: View {
     let path: String
     let size: CGFloat
     var badge: String? = nil
+    var badgeColor: Color = .indigo
+    /// A profile's own .icns. Read directly so a changed icon shows at once
+    /// (the system icon cache can lag behind).
+    var iconFile: String? = nil
 
     var body: some View {
         icon.overlay(alignment: .bottomTrailing) {
@@ -193,7 +216,7 @@ struct AppIcon: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, size * 0.07)
                     .frame(minWidth: size * 0.42, minHeight: size * 0.42)
-                    .background(Capsule().fill(Color.indigo))
+                    .background(Capsule().fill(badgeColor))
                     .overlay(Capsule().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: max(1, size * 0.04)))
                     .offset(x: size * 0.1, y: size * 0.08)
             }
@@ -208,7 +231,9 @@ struct AppIcon: View {
     }
 
     @ViewBuilder private var icon: some View {
-        if FileManager.default.fileExists(atPath: path) {
+        if let iconFile, !iconFile.isEmpty, let img = NSImage(contentsOfFile: iconFile) {
+            Image(nsImage: img).resizable().frame(width: size, height: size)
+        } else if FileManager.default.fileExists(atPath: path) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                 .resizable()
                 .frame(width: size, height: size)
@@ -269,11 +294,13 @@ struct DetailHeader<Actions: View>: View {
     let title: String
     let subtitle: String
     var badge: String? = nil
+    var badgeColor: Color = .indigo
+    var iconFile: String? = nil
     @ViewBuilder let actions: Actions
 
     var body: some View {
         HStack(spacing: 16) {
-            AppIcon(path: appPath, size: 64, badge: badge)
+            AppIcon(path: appPath, size: 64, badge: badge, badgeColor: badgeColor, iconFile: iconFile)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.title.weight(.semibold))
                 Text(subtitle).foregroundStyle(.secondary)

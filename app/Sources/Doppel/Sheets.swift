@@ -14,6 +14,8 @@ struct NewProfileSheet: View {
     @State private var copyFrom = ""          // "" = don't copy
     @State private var customDataDir = ""
     @State private var showAdvanced = false
+    @State private var iconColor = ""         // "" = automatic
+    @State private var iconLabel = ""
 
     private var slugTaken: Bool { store.profiles.contains { $0.name == slug } }
     private var displayProblem: String? {
@@ -56,6 +58,15 @@ struct NewProfileSheet: View {
                         Text("Used in the terminal: doppel open \(slug.isEmpty ? "work" : slug)")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+
+                Section {
+                    LabeledContent("Icon badge") { ColorSwatches(selection: $iconColor, allowAuto: true) }
+                    TextField("Badge letters", text: $iconLabel, prompt: Text(defaultLabel))
+                        .onChange(of: iconLabel) { v in
+                            let clean = String(v.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(2))
+                            if clean != v { iconLabel = clean }
+                        }
                 }
 
                 Section {
@@ -106,8 +117,14 @@ struct NewProfileSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 540, height: 560)
+        .frame(width: 560, height: 640)
         .onAppear(perform: suggestFreeName)
+    }
+
+    /// Matches the CLI's default: initials of the profile name.
+    private var defaultLabel: String {
+        let words = slug.split(separator: "-").prefix(2)
+        return String(words.compactMap(\.first)).uppercased()
     }
 
     private func suggestFreeName() {
@@ -136,6 +153,8 @@ struct NewProfileSheet: View {
         if shareCode { args.append("--share-code-dir") }
         if !copyFrom.isEmpty { args += ["--copy-sessions-from", copyFrom] }
         if !customDataDir.isEmpty { args += ["--data-dir", customDataDir] }
+        if !iconColor.isEmpty { args += ["--color", iconColor] }
+        if !iconLabel.isEmpty { args += ["--label", iconLabel] }
         let newSlug = slug
         let appPath = homeDir + "/Applications/\(name).app"
         dismiss()

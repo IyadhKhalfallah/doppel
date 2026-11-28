@@ -10,6 +10,8 @@ struct ProfileDetail: View {
     @State private var withWorktrees = false
     @State private var confirmRemove = false
     @State private var purge = false
+    @State private var iconColor = ""
+    @State private var iconLabel = ""
 
     private var p: Profile { profile }
     private var blockedByRunning: Bool { p.running }
@@ -17,7 +19,8 @@ struct ProfileDetail: View {
     var body: some View {
         Form {
             Section {
-                DetailHeader(appPath: p.app, title: p.display, subtitle: subtitle, badge: AppIcon.initials(for: p.display)) {
+                DetailHeader(appPath: p.app, title: p.display, subtitle: subtitle,
+                             badge: p.uiBadge(store).label, badgeColor: p.uiBadge(store).color, iconFile: p.icon) {
                     if p.running {
                         Button("Quit") { store.quit(bundleID: p.bundleId) }
                     }
@@ -52,6 +55,28 @@ struct ProfileDetail: View {
                     .disabled(blockedByRunning || store.isBusy)
                     .help("Rebuild this copy from your current Claude. Login and data are kept.")
                 }
+            }
+
+            Section {
+                ColorSwatches(selection: $iconColor)
+                HStack {
+                    TextField("Letters", text: $iconLabel, prompt: Text("W"))
+                        .frame(maxWidth: 160)
+                        .onChange(of: iconLabel) { v in
+                            let clean = String(v.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(2))
+                            if clean != v { iconLabel = clean }
+                        }
+                    Text("Shown in the Dock, ⌘Tab and Spotlight.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Apply") {
+                        store.perform("Updating \(p.display)’s icon",
+                                      ["style", p.name, "--color", iconColor, "--label", iconLabel],
+                                      successNote: "The new icon shows the next time you open \(p.display).")
+                    }
+                    .disabled(blockedByRunning || store.isBusy || (iconColor == p.color && iconLabel == p.label))
+                }
+            } header: {
+                Text("Icon")
             }
 
             Section {
@@ -132,7 +157,13 @@ struct ProfileDetail: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $confirmRemove) { removeSheet }
-        .onChange(of: p.name) { _ in sessionSource = "default"; withWorktrees = false }
+        .onAppear { iconColor = p.color; iconLabel = p.label }
+        .onChange(of: p.name) { _ in
+            sessionSource = "default"; withWorktrees = false
+            iconColor = p.color; iconLabel = p.label
+        }
+        .onChange(of: p.color) { iconColor = $0 }
+        .onChange(of: p.label) { iconLabel = $0 }
     }
 
     private var subtitle: String {
@@ -175,6 +206,46 @@ struct ProfileDetail: View {
         }
         .padding(24)
         .frame(width: 460)
+    }
+}
+
+struct ColorSwatches: View {
+    @EnvironmentObject private var store: Store
+    @Binding var selection: String
+    var allowAuto = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if allowAuto {
+                swatch(name: "", fill: AnyShapeStyle(.quaternary), help: "Pick automatically") {
+                    Text("A").font(.caption.bold()).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(store.palette) { c in
+                swatch(name: c.name, fill: AnyShapeStyle(Color(hex: c.hex)), help: c.name.capitalized) { EmptyView() }
+            }
+            swatch(name: "none", fill: AnyShapeStyle(.background), help: "No badge: Claude’s own icon") {
+                Image(systemName: "slash.circle").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func swatch<Content: View>(name: String, fill: AnyShapeStyle, help: String,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        Button { selection = name } label: {
+            ZStack {
+                Circle().fill(fill).frame(width: 22, height: 22)
+                Circle().stroke(.quaternary).frame(width: 22, height: 22)
+                content()
+                if selection == name {
+                    Circle().stroke(Color.accentColor, lineWidth: 2.5).frame(width: 30, height: 30)
+                }
+            }
+            .frame(width: 32, height: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 
