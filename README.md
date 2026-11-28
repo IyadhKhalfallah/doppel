@@ -18,9 +18,13 @@ curl -fsSL https://raw.githubusercontent.com/IyadhKhalfallah/doppel/main/install
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-lightgrey)
 
-doppel comes as a **desktop app** (Doppel.app) and a **command-line tool** (`doppel`). Both do the same things: the app runs the same tested script under the hood.
+<p align="center">
+  <a href="https://github.com/IyadhKhalfallah/doppel/blob/main/docs/doppel-launch.mp4"><img src="docs/demo.gif" alt="Doppel demo: one Claude app per account, created in one click" width="760"></a>
+  <br>
+  <a href="https://github.com/IyadhKhalfallah/doppel/blob/main/docs/doppel-launch.mp4"><b>▶ Watch the full 1-minute video (with sound)</b></a>
+</p>
 
-![Doppel showing three profiles next to the normal Claude](docs/screenshot-profile.png)
+doppel comes as a **desktop app** (Doppel.app) and a **command-line tool** (`doppel`). Both do the same things: the app runs the same tested script under the hood.
 
 > [!IMPORTANT]
 > doppel is an **unofficial** community tool. It is not made, endorsed or supported by Anthropic. It works by making a locally re-signed copy of the Claude app, which Anthropic doesn't support, so a Claude update can break it at any time. See [Using it responsibly](#using-it-responsibly).
@@ -59,6 +63,8 @@ Doppel.app lets you:
 - **Keep profiles updated by itself.** When Claude updates, copies that aren't running are rebuilt in the background, and running ones as soon as you quit them. Turn it on at login and Doppel lives in the menu bar.
 - **Update itself.** Doppel checks for new versions and installs them with one click (or automatically).
 - **Back up, quit, open or remove** profiles, and open any of them from the menu bar.
+
+![Doppel showing four profiles next to the normal Claude](docs/screenshot-profile.png)
 
 ![New Profile sheet](docs/screenshot-new-profile.png)
 
