@@ -14,6 +14,8 @@ curl -fsSL https://raw.githubusercontent.com/IyadhKhalfallah/doppel/main/install
 
 **Run several Claude Desktop accounts side by side on macOS.** Work and personal, or one per client: each in its own app, all open at the same time.
 
+> **On Windows?** There's a [Windows version (preview)](windows/README.md): one command to install, a Start menu entry per account.
+
 [![CI](https://github.com/IyadhKhalfallah/doppel/actions/workflows/ci.yml/badge.svg)](https://github.com/IyadhKhalfallah/doppel/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-lightgrey)

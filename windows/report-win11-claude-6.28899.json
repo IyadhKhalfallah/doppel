@@ -1,0 +1,123 @@
+{
+    "checkVersion":  "0.1.0",
+    "startedAt":  "2026-11-29T10:13:12.7731899-08:00",
+    "machine":  {
+                    "os":  "Microsoft Windows 11 Pro",
+                    "build":  "26200",
+                    "arch":  "AMD64",
+                    "powershell":  "5.1.26100.9818",
+                    "edition":  "Desktop"
+                },
+    "package":  {
+                    "name":  "Claude",
+                    "version":  "6.28899.6.0",
+                    "arch":  "X64",
+                    "familyName":  "Claude_pzs8sxrjxfjjc",
+                    "installLocation":  "C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc",
+                    "appId":  "Claude",
+                    "executable":  "app\\Claude.exe",
+                    "aumid":  "Claude_pzs8sxrjxfjjc!Claude",
+                    "applications":  4,
+                    "executionAliases":  [
+                                             "claude-desktop.exe",
+                                             "claude-ssh-askpass.exe",
+                                             "claude-ssh-proxy.exe",
+                                             "claude-make-data-folder.exe"
+                                         ],
+                    "protocols":  [
+                                      "claude"
+                                  ],
+                    "exeReadable":  true
+                },
+    "normal":  {
+                   "pid":  5724,
+                   "package":  "Claude_6.28899.6.0_x64__pzs8sxrjxfjjc",
+                   "commandLine":  "\"C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe\" "
+               },
+    "methods":  [
+                    {
+                        "method":  "activate",
+                        "label":  "start it the way Windows does, with arguments (ApplicationActivationManager)",
+                        "dataDir":  "C:\\Users\\doppeltest\\doppel-check\\profile-activate",
+                        "launched":  true,
+                        "stayedOpen":  true,
+                        "pid":  7132,
+                        "package":  "Claude_6.28899.6.0_x64__pzs8sxrjxfjjc",
+                        "commandLine":  "\"C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe\" --user-data-dir=\"C:\\Users\\doppeltest\\doppel-check\\profile-activate\" ",
+                        "window":  {
+                                       "hasWindow":  true,
+                                       "title":  "Claude"
+                                   },
+                        "dataFiles":  32,
+                        "dataMarkers":  [
+                                            "Local State",
+                                            "Preferences",
+                                            "config.json"
+                                        ],
+                        "redirectedTo":  [
+
+                                         ],
+                        "normalStillRunning":  true,
+                        "seenNewWindow":  "skipped"
+                    },
+                    {
+                        "method":  "direct",
+                        "label":  "start the exe directly (app\\Claude.exe)",
+                        "dataDir":  "C:\\Users\\doppeltest\\doppel-check\\profile-direct",
+                        "launched":  true,
+                        "stayedOpen":  true,
+                        "pid":  10932,
+                        "package":  "Claude_6.28899.6.0_x64__pzs8sxrjxfjjc",
+                        "commandLine":  "\"C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe\" --user-data-dir=\"C:\\Users\\doppeltest\\doppel-check\\profile-direct\" ",
+                        "window":  {
+                                       "hasWindow":  true,
+                                       "title":  "Claude"
+                                   },
+                        "dataFiles":  32,
+                        "dataMarkers":  [
+                                            "Local State",
+                                            "Preferences",
+                                            "config.json"
+                                        ],
+                        "redirectedTo":  [
+
+                                         ],
+                        "normalStillRunning":  true,
+                        "seenNewWindow":  "skipped"
+                    },
+                    {
+                        "method":  "alias",
+                        "label":  "start the execution alias (claude-desktop.exe)",
+                        "dataDir":  "C:\\Users\\doppeltest\\doppel-check\\profile-alias",
+                        "launched":  true,
+                        "stayedOpen":  true,
+                        "pid":  6156,
+                        "package":  "Claude_6.28899.6.0_x64__pzs8sxrjxfjjc",
+                        "commandLine":  "\"C:\\Users\\doppeltest\\AppData\\Local\\Microsoft\\WindowsApps\\claude-desktop.exe\" --user-data-dir=\"C:\\Users\\doppeltest\\doppel-check\\profile-alias\" ",
+                        "window":  {
+                                       "hasWindow":  true,
+                                       "title":  "Claude"
+                                   },
+                        "dataFiles":  32,
+                        "dataMarkers":  [
+                                            "Local State",
+                                            "Preferences",
+                                            "config.json"
+                                        ],
+                        "redirectedTo":  [
+
+                                         ],
+                        "normalStillRunning":  true,
+                        "seenNewWindow":  "skipped"
+                    }
+                ],
+    "pair":  {
+                 "method":  "activate",
+                 "aOpen":  true,
+                 "bOpen":  true,
+                 "seenThreeWindows":  "skipped",
+                 "taskbarGrouped":  "skipped"
+             },
+    "verdict":  "launcher-works",
+    "finishedAt":  "2026-11-29T10:15:48.3700273-08:00"
+}

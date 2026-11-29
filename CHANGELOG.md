@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **doppel for Windows (preview)** in `windows/`: the same commands as on macOS (`create`, `list`, `open`, `code`, `share`, `style`, `copy-sessions`, `backup`, `rebuild`, `doctor`, `remove`) in Windows PowerShell 5.1. Each profile is a Start menu shortcut to a small launcher that starts the installed Claude package with its own `--user-data-dir` and `CLAUDE_CONFIG_DIR`, so there's no copy of the app and nothing to rebuild when Claude updates. Badged `.ico` icons, a one-line installer (`irm … | iex`), integration tests against a stand-in Claude, and a `windows-latest` CI job.
+- `windows/check-windows.ps1`: the feasibility check behind it, with results on Windows 11 in `windows/RESULTS.md`.
 - `install.sh`: one-command install and update (`curl … | bash`) that avoids macOS's Gatekeeper prompt for the not-yet-notarized app. It checks the bundle ID and signature before installing.
 - The DMG window and README explain the "Doppel Not Opened" message and the Open Anyway steps.
 
